@@ -1,5 +1,5 @@
-// Package telemetry wraps cache stores with OpenTelemetry traces and metrics.
-package telemetry
+// Package telemetrycache wraps cache stores with OpenTelemetry traces and metrics.
+package telemetrycache
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/relychan/rely-cache/gocache"
+	"github.com/relychan/gocache"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"

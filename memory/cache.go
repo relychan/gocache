@@ -1,12 +1,12 @@
-// Package memory implements the in-memory cache store.
-package memory
+// Package memorycache implements the in-memory cache store.
+package memorycache
 
 import (
 	"context"
 	"log/slog"
 
 	"github.com/maypok86/otter/v2"
-	"github.com/relychan/rely-cache/gocache"
+	"github.com/relychan/gocache"
 )
 
 // CacheTypeMemory represents the type of memory cache store.

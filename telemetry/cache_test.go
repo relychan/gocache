@@ -1,4 +1,4 @@
-package telemetry
+package telemetrycache
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/relychan/rely-cache/gocache"
+	"github.com/relychan/gocache"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
