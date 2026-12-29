@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/hasura/goenvconf"
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 )
 
 // NewCredentialsProvider creates a credentials provider from the auth and username of the config.

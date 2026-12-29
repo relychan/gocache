@@ -17,7 +17,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/hasura/goenvconf"
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 )
 
 func serverConfig(username string, auth remotecache.CacheAuthConfig) remotecache.ServerConfig {

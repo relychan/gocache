@@ -5,13 +5,13 @@ gocache provides a generic cache interface for Go, with in-memory, Redis and Val
 | Package             | Description                                                                             |
 | ------------------- | --------------------------------------------------------------------------------------- |
 | `gocache`           | The `Cache[T]` interface, common options and `ErrCacheMiss`                             |
-| `memorycache`       | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
-| `rediscache`        | Redis store backed by [go-redis](https://github.com/redis/go-redis)                     |
-| `valkeycache`       | Valkey store backed by [valkey-go](https://github.com/valkey-io/valkey-go)              |
+| `cache/memorycache` | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
+| `cache/rediscache`  | Redis store backed by [go-redis](https://github.com/redis/go-redis)                     |
+| `cache/valkeycache` | Valkey store backed by [valkey-go](https://github.com/valkey-io/valkey-go)              |
 | `cachemanager`      | Falls back to other stores while the preferred store is unavailable                     |
 | `cacheconfig`       | Creates any store from a JSON or YAML config                                            |
-| `remotecache`       | Connection options and value codecs shared by the Redis and Valkey stores               |
-| `cloudauth`         | IAM and token authentication for managed services of AWS, Google Cloud and Azure        |
+| `cache/remotecache` | Connection options and value codecs shared by the Redis and Valkey stores               |
+| `cache/cloudauth`   | IAM and token authentication for managed services of AWS, Google Cloud and Azure        |
 | `telemetrycache`    | Wrapper that adds traces and metrics to any `Cache[T]`                                  |
 
 ## Installation
@@ -34,7 +34,7 @@ import (
 	"time"
 
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/memorycache"
+	"github.com/relychan/gocache/cache/memorycache"
 	"github.com/relychan/goutils"
 )
 

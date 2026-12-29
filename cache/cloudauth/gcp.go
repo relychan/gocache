@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )

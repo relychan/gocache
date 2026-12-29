@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/pb33f/go-yaml"
-	"github.com/relychan/gocache/rediscache"
-	"github.com/relychan/gocache/remotecache"
-	"github.com/relychan/gocache/valkeycache"
+	"github.com/relychan/gocache/cache/rediscache"
+	"github.com/relychan/gocache/cache/remotecache"
+	"github.com/relychan/gocache/cache/valkeycache"
 )
 
 func TestCacheConfig_Auth(t *testing.T) {

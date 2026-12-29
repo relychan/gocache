@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9/auth"
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 )
 
 // Delay before trying again if credentials expired and can not be renewed.

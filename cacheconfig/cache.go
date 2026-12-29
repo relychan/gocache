@@ -5,11 +5,11 @@ import (
 	"fmt"
 
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/cloudauth"
-	"github.com/relychan/gocache/memorycache"
-	"github.com/relychan/gocache/rediscache"
-	"github.com/relychan/gocache/remotecache"
-	"github.com/relychan/gocache/valkeycache"
+	"github.com/relychan/gocache/cache/cloudauth"
+	"github.com/relychan/gocache/cache/memorycache"
+	"github.com/relychan/gocache/cache/rediscache"
+	"github.com/relychan/gocache/cache/remotecache"
+	"github.com/relychan/gocache/cache/valkeycache"
 )
 
 // Options holds optional dependencies of stores. The zero value is ready to use.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"github.com/valkey-io/valkey-go"
 )
 

@@ -13,8 +13,8 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hasura/goenvconf"
 	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"github.com/relychan/gocache/internal/cachetest"
-	"github.com/relychan/gocache/remotecache"
 	"github.com/relychan/goutils"
 )
 

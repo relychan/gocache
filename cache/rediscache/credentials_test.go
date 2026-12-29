@@ -12,8 +12,8 @@ import (
 
 	"github.com/redis/go-redis/v9/auth"
 	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"github.com/relychan/gocache/internal/cachetest"
-	"github.com/relychan/gocache/remotecache"
 )
 
 func TestNewRedisCache_TokenRenewal(t *testing.T) {

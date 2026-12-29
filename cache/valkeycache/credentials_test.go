@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"github.com/relychan/gocache/internal/cachetest"
-	"github.com/relychan/gocache/remotecache"
 )
 
 func TestNewValkeyCache_TokenRenewal(t *testing.T) {
