@@ -41,7 +41,7 @@ go mod tidy -diff    # must produce no output
 
 # Integration tests against real servers. They are skipped without the variable.
 docker compose up -d --wait
-TEST_REMOTE_SERVERS=1 go test -race ./...
+TEST_REMOTE_SERVERS=1 go test -race ./...  # failover tests crash a cluster node, which restarts after 15 seconds
 docker compose down
 ```
 
@@ -68,6 +68,7 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
   - Keys are stored as `<keyPrefix>:<key>`. `[]byte` and `string` values are stored as they are, other types in JSON. Changing either format invalidates existing data.
   - `Close` closes connections only; values remain in the server.
   - `operationTimeout` bounds `Get`, `Set` and `Delete`. It is required: valkey-go retries reads until the context is done.
+  - go-redis refreshes the cluster topology only after it gives up dialing, which takes longer than a short `operationTimeout`. `RedisCache.handleError` must refresh it on connection errors, otherwise the store never finds the new primary after a failover.
   - valkey-go can not create a client without a reachable server, so `valkeycache/connector.go` creates it on demand.
   - Wrap codec errors with `gocache.ErrInvalidValue`; `CacheManager` must not treat them as store failures.
 - **`CacheManager`** is not a store type: it has no `CacheType` constant and `Type` returns the type of the active store. It must not return stale values after a failover. A store that misses a write records the key in its journal, and the key is skipped by reads and deleted from the store before it is healthy. Fallback stores are cleared when a preferred store is active again.

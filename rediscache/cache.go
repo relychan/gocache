@@ -104,7 +104,7 @@ func (rc *RedisCache[T]) Get(ctx context.Context, key string) (T, error) {
 			return empty, gocache.ErrCacheMiss
 		}
 
-		return empty, err
+		return empty, rc.handleError(ctx, err)
 	}
 
 	value, err := rc.codec.Decode(data)
@@ -135,7 +135,7 @@ func (rc *RedisCache[T]) Set(ctx context.Context, key string, value T) (bool, er
 		return true, nil
 	}
 
-	return false, err
+	return false, rc.handleError(ctx, err)
 }
 
 // Delete the cache value by key.
@@ -145,7 +145,7 @@ func (rc *RedisCache[T]) Delete(ctx context.Context, key string) (bool, error) {
 
 	count, err := rc.client.Unlink(ctx, rc.keys.Key(key)).Result()
 
-	return count > 0, err
+	return count > 0, rc.handleError(ctx, err)
 }
 
 // HealthCheck checks if the server responds.
@@ -153,7 +153,7 @@ func (rc *RedisCache[T]) HealthCheck(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, rc.timeout)
 	defer cancel()
 
-	return rc.client.Ping(ctx).Err()
+	return rc.handleError(ctx, rc.client.Ping(ctx).Err())
 }
 
 // Clear removes all keys with the configured prefix. Values that are written while it is running may remain.
@@ -163,14 +163,36 @@ func (rc *RedisCache[T]) Clear(ctx context.Context) error {
 		return rc.clearNode(ctx, rc.client)
 	}
 
-	return cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
+	err := cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
 		return rc.clearNode(ctx, node)
 	})
+
+	return rc.handleError(ctx, err)
 }
 
 // Close closes connections to the server. Values remain in the server. It is safe to call more than once.
 func (rc *RedisCache[T]) Close(_ context.Context) {
 	_ = rc.client.Close()
+}
+
+// handleError refreshes the cluster topology if a node can not be reached, so the next call finds the new primary.
+// go-redis does it only after it gives up dialing, which never happens if the operation timeout is shorter.
+func (rc *RedisCache[T]) handleError(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+
+	if _, ok := errors.AsType[redis.Error](err); ok {
+		// The node is reachable. go-redis handles redirections.
+		return err
+	}
+
+	if cluster, ok := rc.client.(*redis.ClusterClient); ok {
+		// It runs in the background, and concurrent requests share one refresh.
+		cluster.ReloadState(ctx)
+	}
+
+	return err
 }
 
 func (rc *RedisCache[T]) clearNode(ctx context.Context, node redis.Cmdable) error {
@@ -231,6 +253,12 @@ func newClientOptions(
 		MaxActiveConns:        conf.MaxActiveConns,
 		ConnMaxIdleTime:       time.Duration(conf.ConnMaxIdleTime),
 		ConnMaxLifetime:       time.Duration(conf.ConnMaxLifetime),
+	}
+
+	if options.IsClusterMode {
+		// Do not dial a dead node repeatedly, because a replica may have taken over.
+		// The cluster client retries with the new topology instead.
+		options.DialerRetries = 1
 	}
 
 	if conf.Sentinel != nil {

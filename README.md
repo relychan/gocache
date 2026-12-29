@@ -139,6 +139,8 @@ To avoid importing every client, create a single store with `rediscache.NewRedis
 | `operationTimeout` | `1s`    | Timeout for each `Get`, `Set` and `Delete`, including retries. `Clear` is limited by the context only |
 | `lazyConnect` | `false`      | Logs a warning instead of failing if the server is unreachable at startup                            |
 
+After a failover in a cluster, calls for the affected keys return errors until a replica is promoted and the client finds it. This usually takes a few seconds more than the `cluster-node-timeout` of the servers. Reads always use primaries.
+
 ### Redis options
 
 Defaults come from go-redis: `readTimeout`, `writeTimeout`, `maxRetries`, `poolSize`, `poolTimeout`, `minIdleConns`, `maxIdleConns`, `maxActiveConns`, `connMaxIdleTime`, `connMaxLifetime`.

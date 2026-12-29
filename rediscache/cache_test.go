@@ -111,6 +111,25 @@ func TestRedisCache_Integration(t *testing.T) {
 	}
 }
 
+// A replica takes over when a primary of the cluster crashes.
+func TestRedisCache_ClusterFailover(t *testing.T) {
+	if os.Getenv("TEST_REMOTE_SERVERS") == "" {
+		t.Skip("TEST_REMOTE_SERVERS is not set")
+	}
+
+	const address = "127.0.0.1:17001"
+
+	cachetest.RunClusterFailover(t, address, func(t *testing.T, prefix string) gocache.Cache[string] {
+		conf := serverConfig(address)
+		conf.Cluster = true
+		conf.KeyPrefix = prefix
+		// It is shorter than the time that go-redis needs to give up dialing.
+		conf.OperationTimeout = goutils.Duration(200 * time.Millisecond)
+
+		return newCache[string](t, conf)
+	})
+}
+
 func TestNewRedisCache_Authentication(t *testing.T) {
 	server := miniredis.RunT(t)
 	server.RequireUserAuth("user", "secret")
