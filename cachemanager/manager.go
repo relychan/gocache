@@ -48,7 +48,7 @@ type CacheManager[T any] struct {
 // If it returns an error, the caller is responsible for closing the stores.
 func NewCacheManager[T any](
 	stores []gocache.Cache[T],
-	conf HealthCheckConfig,
+	conf CacheHealthCheckConfig,
 	logger *slog.Logger,
 	opts ...Option,
 ) (gocache.Cache[T], error) {

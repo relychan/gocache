@@ -55,9 +55,9 @@ type ServerConfig struct {
 	// Enable the cluster mode even if there is only one address, such as a configuration endpoint.
 	Cluster bool `json:"cluster,omitempty" yaml:"cluster,omitempty"`
 	// Discover the primary server through sentinels.
-	Sentinel *SentinelConfig `json:"sentinel,omitempty" yaml:"sentinel,omitempty"`
+	Sentinel *CacheSentinelConfig `json:"sentinel,omitempty" yaml:"sentinel,omitempty"`
 	// TLS configurations. TLS is enabled if this field is present, even if it is an empty object.
-	TLS *TLSConfig `json:"tls,omitempty" yaml:"tls,omitempty"`
+	TLS *CacheTLSConfig `json:"tls,omitempty" yaml:"tls,omitempty"`
 	// Prefix of all keys, separated from the key by a colon. Clear removes every key with this prefix,
 	// so it must be unique for each cache that shares the same database.
 	KeyPrefix string `json:"keyPrefix" jsonschema:"minLength=1" yaml:"keyPrefix"`
@@ -71,8 +71,8 @@ type ServerConfig struct {
 	LazyConnect bool `json:"lazyConnect,omitempty" yaml:"lazyConnect,omitempty"`
 }
 
-// SentinelConfig represents configurations to discover the primary server through sentinels.
-type SentinelConfig struct {
+// CacheSentinelConfig represents configurations to discover the primary server through sentinels.
+type CacheSentinelConfig struct {
 	// Name of the primary server that is monitored by sentinels.
 	MasterName string `json:"masterName" yaml:"masterName"`
 	// Username to authenticate with sentinels.

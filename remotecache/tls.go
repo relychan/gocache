@@ -18,8 +18,8 @@ var (
 	errIncompleteKeyPair  = errors.New("both the client certificate and the key are required")
 )
 
-// TLSConfig represents TLS configurations of the client.
-type TLSConfig struct {
+// CacheTLSConfig represents TLS configurations of the client.
+type CacheTLSConfig struct {
 	// Path to the CA certificate that verifies the server. System certificates are used if no CA is configured.
 	CAFile *goenvconf.EnvString `json:"caFile,omitempty" yaml:"caFile,omitempty"`
 	// Alternative to caFile. The PEM content is encoded in base64.
@@ -39,7 +39,7 @@ type TLSConfig struct {
 }
 
 // Load evaluates environment variables and loads certificates. The minimum version is TLS 1.2.
-func (tc TLSConfig) Load(getEnv goenvconf.GetEnvFunc) (*tls.Config, error) {
+func (tc CacheTLSConfig) Load(getEnv goenvconf.GetEnvFunc) (*tls.Config, error) {
 	result := &tls.Config{MinVersion: tls.VersionTLS12}
 
 	var err error

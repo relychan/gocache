@@ -31,8 +31,8 @@ func testConfigs() map[string]struct {
 		Addresses: goenvconf.NewEnvStringSliceValue([]string{"a:1"}),
 		Password:  &password,
 		DB:        2,
-		Sentinel:  &remotecache.SentinelConfig{MasterName: "primary"},
-		TLS:       &remotecache.TLSConfig{ServerName: &serverName},
+		Sentinel:  &remotecache.CacheSentinelConfig{MasterName: "primary"},
+		TLS:       &remotecache.CacheTLSConfig{ServerName: &serverName},
 		KeyPrefix: "users",
 		TTL:       goutils.Duration(5 * time.Minute),
 	}
@@ -227,7 +227,7 @@ func TestCacheManagerConfig_Encoding(t *testing.T) {
 			}}),
 			NewCacheConfig(&memorycache.MemoryCacheConfig{CacheOptions: gocache.CacheOptions{Capacity: 5}}),
 		},
-		HealthCheck: cachemanager.HealthCheckConfig{Interval: goutils.Duration(10 * time.Second)},
+		HealthCheck: cachemanager.CacheHealthCheckConfig{Interval: goutils.Duration(10 * time.Second)},
 	}
 	unmarshalYAML := func(b []byte, v any) error { return yaml.Unmarshal(b, v) }
 

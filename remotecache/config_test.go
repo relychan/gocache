@@ -24,8 +24,8 @@ func TestServerConfig_Validate(t *testing.T) {
 		"no address":      {func(c *ServerConfig) { c.Addresses = goenvconf.EnvStringSlice{} }, ErrAddressRequired},
 		"no prefix":       {func(c *ServerConfig) { c.KeyPrefix = "" }, ErrKeyPrefixRequired},
 		"negative db":     {func(c *ServerConfig) { c.DB = -1 }, ErrInvalidDatabase},
-		"no master name":  {func(c *ServerConfig) { c.Sentinel = &SentinelConfig{} }, ErrSentinelMasterNameRequired},
-		"both topologies": {func(c *ServerConfig) { c.Cluster, c.Sentinel = true, &SentinelConfig{MasterName: "a"} }, ErrSentinelWithCluster},
+		"no master name":  {func(c *ServerConfig) { c.Sentinel = &CacheSentinelConfig{} }, ErrSentinelMasterNameRequired},
+		"both topologies": {func(c *ServerConfig) { c.Cluster, c.Sentinel = true, &CacheSentinelConfig{MasterName: "a"} }, ErrSentinelWithCluster},
 	}
 
 	for name, tc := range testCases {
@@ -57,7 +57,7 @@ func TestServerConfig_Resolve(t *testing.T) {
 		t.Errorf("unexpected server: %+v", server)
 	}
 
-	conf.Sentinel = &SentinelConfig{MasterName: "primary", Password: &password}
+	conf.Sentinel = &CacheSentinelConfig{MasterName: "primary", Password: &password}
 
 	server, err = conf.Resolve(getEnv)
 	if err != nil || server.Mode != ModeSentinel || server.SentinelCredentials.Password != "secret" {
@@ -97,12 +97,12 @@ func TestTLSConfig_LoadErrors(t *testing.T) {
 	notPEM := value(base64.StdEncoding.EncodeToString([]byte("x")))
 
 	for name, tc := range map[string]struct {
-		conf TLSConfig
+		conf CacheTLSConfig
 		want error
 	}{
-		"both PEM and file": {TLSConfig{CAPem: notPEM, CAFile: value("a")}, errPEMAndFile},
-		"invalid CA":        {TLSConfig{CAPem: notPEM}, errInvalidCertificate},
-		"missing key":       {TLSConfig{CertPem: notPEM}, errIncompleteKeyPair},
+		"both PEM and file": {CacheTLSConfig{CAPem: notPEM, CAFile: value("a")}, errPEMAndFile},
+		"invalid CA":        {CacheTLSConfig{CAPem: notPEM}, errInvalidCertificate},
+		"missing key":       {CacheTLSConfig{CertPem: notPEM}, errIncompleteKeyPair},
 	} {
 		if _, err := tc.conf.Load(goenvconf.GetOSEnv); !errors.Is(err, tc.want) {
 			t.Errorf("%s: got %v, want %v", name, err, tc.want)

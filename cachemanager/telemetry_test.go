@@ -32,7 +32,7 @@ func runTelemetry(t *testing.T, test func(t *testing.T, f telemetryFixture)) {
 		primary, backup := newFake("primary"), newFake("backup")
 
 		cache, err := NewCacheManager(
-			[]gocache.Cache[string]{primary, backup}, HealthCheckConfig{}, slog.New(slog.DiscardHandler),
+			[]gocache.Cache[string]{primary, backup}, CacheHealthCheckConfig{}, slog.New(slog.DiscardHandler),
 			WithMeter(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), "app"),
 			WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))),
 		)

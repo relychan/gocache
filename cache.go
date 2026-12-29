@@ -57,10 +57,10 @@ type CacheConfig interface {
 // CacheOptions implements common options of the cache store.
 type CacheOptions struct {
 	// Maximum number of items in the cache. Defaults to 10,000 if it is zero or negative.
-	Capacity int `json:"capacity" jsonschema:"minimum=0,default=10000" yaml:"capacity"`
+	Capacity int `json:"capacity,omitempty" jsonschema:"minimum=0,default=10000" yaml:"capacity,omitempty"`
 	// Time-to-live of cache items, counted from the last write.
 	// Items do not expire if it is zero or negative.
-	TTL goutils.Duration `json:"ttl" yaml:"ttl"`
+	TTL goutils.Duration `json:"ttl,omitempty" yaml:"ttl,omitempty"`
 }
 
 // GetCapacity returns the capacity. Defaults to 10,000.

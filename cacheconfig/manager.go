@@ -14,7 +14,7 @@ type CacheManagerConfig struct {
 	// so the manager can start while some of them are unavailable.
 	Stores []CacheConfig `json:"stores" jsonschema:"minItems=1" yaml:"stores"`
 	// Configurations of health checks.
-	HealthCheck cachemanager.HealthCheckConfig `json:"healthCheck,omitzero" yaml:"healthCheck,omitempty"`
+	HealthCheck cachemanager.CacheHealthCheckConfig `json:"healthCheck,omitzero" yaml:"healthCheck,omitempty"`
 }
 
 // Validate checks if the config is valid. It does not evaluate environment variables.

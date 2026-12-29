@@ -196,6 +196,17 @@ Each process tracks health and stale keys by itself. If one instance fails over 
 
 Custom stores can implement `gocache.HealthChecker`. Stores without it are assumed to pass health checks. `CacheManager.Status` returns the health of every store, and `Type` returns the type of the active store, so `cache.system.name` in traces shows which store served the call or was tried first.
 
+## JSON schema
+
+[jsonschema/gocache.schema.json](jsonschema/gocache.schema.json) describes `CacheConfig` and `CacheManagerConfig`, including comments of all fields. Editors can use it to validate and complete config files:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/relychan/gocache/refs/heads/main/jsonschema/gocache.schema.json
+type: redis
+```
+
+Projects that embed these configs in their own schema can copy its `$defs` and refer to `#/$defs/CacheConfig`, `#/$defs/CacheManagerConfig` or `#/$defs/CacheOptions`.
+
 ## Observability
 
 Wrap any cache to record traces and metrics:
@@ -272,6 +283,9 @@ Each attempt creates a `GetCacheStore`, `SetCacheStore`, `DeleteCacheStore` or `
 ```bash
 go test -race ./...
 golangci-lint run
+
+# Update the JSON schema after changing configs
+(cd jsonschema && go generate ./... && go test ./...)
 
 # Integration tests with real Redis and Valkey servers
 docker compose up -d --wait

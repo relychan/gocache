@@ -14,7 +14,7 @@ const clearTimeout = time.Minute
 // store tracks the state of a cache store.
 type store[T any] struct {
 	cache gocache.Cache[T]
-	conf  HealthCheckConfig
+	conf  CacheHealthCheckConfig
 	// wake requests a health check before the next interval.
 	wake chan struct{}
 
@@ -27,7 +27,7 @@ type store[T any] struct {
 	used bool
 }
 
-func newStore[T any](cache gocache.Cache[T], conf HealthCheckConfig) *store[T] {
+func newStore[T any](cache gocache.Cache[T], conf CacheHealthCheckConfig) *store[T] {
 	return &store[T]{
 		cache:   cache,
 		conf:    conf,

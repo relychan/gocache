@@ -29,6 +29,12 @@ jobs:
         uses: golangci/golangci-lint-action@v8
         with:
           version: latest
+      - name: Lint and test the JSON schema
+        working-directory: ./jsonschema
+        run: |
+          go mod tidy -diff
+          go vet ./...
+          go test ./...
       - name: Start Redis and Valkey
         run: docker compose up -d --wait
       - name: Test

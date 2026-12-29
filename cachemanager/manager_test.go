@@ -161,7 +161,7 @@ func run(t *testing.T, test func(t *testing.T, f fixture)) {
 
 		cache, err := NewCacheManager(
 			[]gocache.Cache[string]{primary, backup},
-			HealthCheckConfig{},
+			CacheHealthCheckConfig{},
 			slog.New(slog.DiscardHandler),
 		)
 		if err != nil {
@@ -447,7 +447,7 @@ func TestCacheManager_Close(t *testing.T) {
 }
 
 func TestCacheManager_Concurrent(t *testing.T) {
-	conf := HealthCheckConfig{Interval: goutils.Duration(time.Millisecond), SuccessThreshold: 1}
+	conf := CacheHealthCheckConfig{Interval: goutils.Duration(time.Millisecond), SuccessThreshold: 1}
 	primary, backup := newFake("primary"), newFake("backup")
 
 	cache, err := NewCacheManager(
@@ -495,7 +495,7 @@ func TestCacheManager_Concurrent(t *testing.T) {
 func TestNewCacheManager_NoStore(t *testing.T) {
 	if _, err := NewCacheManager[string](
 		nil,
-		HealthCheckConfig{},
+		CacheHealthCheckConfig{},
 		nil,
 	); !errors.Is(
 		err,

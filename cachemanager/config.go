@@ -6,8 +6,8 @@ import (
 	"github.com/relychan/goutils"
 )
 
-// HealthCheckConfig represents configurations to decide whether a store is healthy.
-type HealthCheckConfig struct {
+// CacheHealthCheckConfig represents configurations to decide whether a store is healthy.
+type CacheHealthCheckConfig struct {
 	// Interval between health checks of each store. Defaults to 5 seconds.
 	Interval goutils.Duration `json:"interval,omitempty" jsonschema:"default=5s" yaml:"interval,omitempty"`
 	// Timeout of each health check. Defaults to 1 second.
@@ -20,7 +20,7 @@ type HealthCheckConfig struct {
 }
 
 // GetInterval returns the interval between health checks. Defaults to 5 seconds.
-func (hc HealthCheckConfig) GetInterval() time.Duration {
+func (hc CacheHealthCheckConfig) GetInterval() time.Duration {
 	if hc.Interval <= 0 {
 		return 5 * time.Second
 	}
@@ -29,7 +29,7 @@ func (hc HealthCheckConfig) GetInterval() time.Duration {
 }
 
 // GetTimeout returns the timeout of each health check. Defaults to 1 second.
-func (hc HealthCheckConfig) GetTimeout() time.Duration {
+func (hc CacheHealthCheckConfig) GetTimeout() time.Duration {
 	if hc.Timeout <= 0 {
 		return time.Second
 	}
@@ -38,7 +38,7 @@ func (hc HealthCheckConfig) GetTimeout() time.Duration {
 }
 
 // GetFailureThreshold returns the number of failed operations that make a store unhealthy. Defaults to 3.
-func (hc HealthCheckConfig) GetFailureThreshold() int {
+func (hc CacheHealthCheckConfig) GetFailureThreshold() int {
 	if hc.FailureThreshold <= 0 {
 		return 3
 	}
@@ -47,7 +47,7 @@ func (hc HealthCheckConfig) GetFailureThreshold() int {
 }
 
 // GetSuccessThreshold returns the number of successful checks that make a store healthy. Defaults to 2.
-func (hc HealthCheckConfig) GetSuccessThreshold() int {
+func (hc CacheHealthCheckConfig) GetSuccessThreshold() int {
 	if hc.SuccessThreshold <= 0 {
 		return 2
 	}

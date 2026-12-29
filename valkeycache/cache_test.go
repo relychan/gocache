@@ -93,7 +93,7 @@ func TestValkeyCache_Integration(t *testing.T) {
 	cluster.Cluster = true
 
 	sentinel := serverConfig("127.0.0.1:17105")
-	sentinel.Sentinel = &remotecache.SentinelConfig{MasterName: "primary"}
+	sentinel.Sentinel = &remotecache.CacheSentinelConfig{MasterName: "primary"}
 
 	// Unlike Redis, Valkey 9 supports numbered databases in the cluster mode.
 	clusterDatabase := cluster
@@ -152,14 +152,14 @@ func TestNewValkeyCache_TLS(t *testing.T) {
 
 	ca := goenvconf.NewEnvStringValue(caPEM)
 	conf := serverConfig(server.Addr())
-	conf.TLS = &remotecache.TLSConfig{CAPem: &ca}
+	conf.TLS = &remotecache.CacheTLSConfig{CAPem: &ca}
 
 	if _, err := newCache[string](t, conf).Set(context.Background(), "a", "1"); err != nil {
 		t.Errorf("Set() with TLS: %s", err)
 	}
 
 	// The certificate is not signed by a system CA.
-	conf.TLS = &remotecache.TLSConfig{}
+	conf.TLS = &remotecache.CacheTLSConfig{}
 
 	_, err := NewValkeyCache(
 		context.Background(),

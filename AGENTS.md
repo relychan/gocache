@@ -15,7 +15,7 @@ Guidance for AI coding agents working in this repository.
 gocache/
 ├── cache.go              # Cache[T] and CacheConfig interfaces, ErrCacheMiss, CacheType, CacheOptions
 ├── memorycache/          # MemoryCache[T]: otter-backed store, slog adapter for otter
-├── remotecache/          # Shared by remote stores: ServerConfig, TLSConfig, Codec[T], Keyspace
+├── remotecache/          # Shared by remote stores: ServerConfig, CacheTLSConfig, Codec[T], Keyspace
 ├── rediscache/           # RedisCache[T]: go-redis store
 ├── valkeycache/          # ValkeyCache[T]: valkey-go store
 ├── cachemanager/         # CacheManager[T]: fallback, health checks, removal of stale keys, spans and metrics of each store
@@ -23,6 +23,7 @@ gocache/
 ├── telemetrycache/
 │   ├── cache.go          # TelemetryCache[T]: decorator adding spans and metrics
 │   └── metrics.go        # Metric instruments and status attributes
+├── jsonschema/           # Separate module: generator and gocache.schema.json, which is used by other projects
 ├── internal/cachetest/   # Conformance suite for remote stores
 └── testdata/             # Start script of the integration test servers in compose.yaml
 ```
@@ -45,6 +46,11 @@ docker compose down
 ```
 
 CI (`.github/workflows/test.yaml`) runs all of these on pull requests and pushes to `main`. Run them before finishing a change. Fix lint issues rather than suppressing them.
+
+After changing a config struct or its comments, run `go generate ./...` in `jsonschema/` and commit `gocache.schema.json`. Tests in that module fail if the file is outdated, or if a field does not have a comment.
+
+- The schema is a separate module, so root commands such as `go test ./...` do not cover it.
+- Other projects merge its definitions by name. Give config types specific names, such as `CacheTLSConfig`, because gohttpc already defines `TLSConfig`.
 
 Keep `README.md` in sync when changing options, defaults, metrics or span attributes.
 
