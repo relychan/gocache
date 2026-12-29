@@ -65,6 +65,10 @@ type ServerConfig struct {
 	TTL goutils.Duration `json:"ttl,omitempty" yaml:"ttl,omitempty"`
 	// Timeout for establishing new connections. Defaults to 5 seconds.
 	DialTimeout goutils.Duration `json:"dialTimeout,omitempty" jsonschema:"default=5s" yaml:"dialTimeout,omitempty"`
+	// Timeout for each Get, Set and Delete call, including retries. Defaults to 1 second.
+	OperationTimeout goutils.Duration `json:"operationTimeout,omitempty" jsonschema:"default=1s" yaml:"operationTimeout,omitempty"`
+	// Start even if the server is unreachable, and connect when it is available. Invalid configs still fail.
+	LazyConnect bool `json:"lazyConnect,omitempty" yaml:"lazyConnect,omitempty"`
 }
 
 // SentinelConfig represents configurations to discover the primary server through sentinels.
@@ -126,6 +130,15 @@ func (sc ServerConfig) GetDialTimeout() time.Duration {
 	}
 
 	return time.Duration(sc.DialTimeout)
+}
+
+// GetOperationTimeout returns the timeout of each operation. Defaults to 1 second.
+func (sc ServerConfig) GetOperationTimeout() time.Duration {
+	if sc.OperationTimeout <= 0 {
+		return time.Second
+	}
+
+	return time.Duration(sc.OperationTimeout)
 }
 
 // Resolve validates the config, evaluates environment variables and loads certificates.

@@ -4,6 +4,7 @@ package valkeycache
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"time"
 
@@ -24,14 +25,16 @@ const (
 
 // ValkeyCache implements the cache store with Valkey.
 type ValkeyCache[T any] struct {
-	client valkey.Client
-	codec  remotecache.Codec[T]
-	keys   remotecache.Keyspace
-	ttl    time.Duration
+	connector *connector
+	codec     remotecache.Codec[T]
+	keys      remotecache.Keyspace
+	ttl       time.Duration
+	// timeout of each Get, Set and Delete call.
+	timeout time.Duration
 }
 
-// NewValkeyCache creates a Valkey cache store. It returns an error if the server can not be reached.
-// Dialing is limited by the dial timeout of the config, not by the context.
+// NewValkeyCache creates a Valkey cache store. It returns an error if the server can not be reached,
+// unless LazyConnect is enabled.
 func NewValkeyCache[T any](
 	ctx context.Context,
 	conf ValkeyCacheConfig,
@@ -47,27 +50,42 @@ func NewValkeyCache[T any](
 		return nil, err
 	}
 
-	client, err := valkey.NewClient(newClientOption(conf, server))
+	option := newClientOption(conf, server)
+
+	result := &ValkeyCache[T]{
+		connector: &connector{
+			connect: func() (valkey.Client, error) { return valkey.NewClient(option) },
+		},
+		codec:   options.GetCodec(),
+		keys:    remotecache.NewKeyspace(conf.KeyPrefix),
+		ttl:     conf.GetTTL(),
+		timeout: conf.GetOperationTimeout(),
+	}
+
+	if conf.LazyConnect {
+		err = result.HealthCheck(ctx)
+		if err != nil {
+			options.GetLogger().
+				WarnContext(ctx, "valkey is unavailable, will retry later", slog.Any("error", err))
+		}
+
+		return result, nil
+	}
+
+	err = result.ping(ctx)
 	if err != nil {
+		result.Close(ctx)
+
 		return nil, fmt.Errorf("failed to connect to valkey: %w", err)
 	}
 
-	err = client.Do(ctx, client.B().Ping().Build()).Error()
-	if err != nil {
-		client.Close()
-
-		return nil, fmt.Errorf("failed to connect to valkey: %w", err)
-	}
-
-	return &ValkeyCache[T]{
-		client: client,
-		codec:  options.GetCodec(),
-		keys:   remotecache.NewKeyspace(conf.KeyPrefix),
-		ttl:    conf.GetTTL(),
-	}, nil
+	return result, nil
 }
 
-var _ gocache.Cache[[]byte] = (*ValkeyCache[[]byte])(nil)
+var (
+	_ gocache.Cache[[]byte] = (*ValkeyCache[[]byte])(nil)
+	_ gocache.HealthChecker = (*ValkeyCache[[]byte])(nil)
+)
 
 // Type returns the type name of the cache store.
 func (*ValkeyCache[T]) Type() gocache.CacheType {
@@ -78,7 +96,15 @@ func (*ValkeyCache[T]) Type() gocache.CacheType {
 func (vc *ValkeyCache[T]) Get(ctx context.Context, key string) (T, error) {
 	var empty T
 
-	data, err := vc.client.Do(ctx, vc.client.B().Get().Key(vc.keys.Key(key)).Build()).ToString()
+	ctx, cancel := context.WithTimeout(ctx, vc.timeout)
+	defer cancel()
+
+	client, err := vc.connector.get(ctx)
+	if err != nil {
+		return empty, err
+	}
+
+	data, err := client.Do(ctx, client.B().Get().Key(vc.keys.Key(key)).Build()).ToString()
 	if err != nil {
 		if valkey.IsValkeyNil(err) {
 			return empty, gocache.ErrCacheMiss
@@ -90,7 +116,7 @@ func (vc *ValkeyCache[T]) Get(ctx context.Context, key string) (T, error) {
 	// Copy the data because AsBytes of valkey-go returns read-only memory, but codecs may return it to callers.
 	value, err := vc.codec.Decode([]byte(data))
 	if err != nil {
-		return empty, fmt.Errorf("failed to decode the cache value: %w", err)
+		return empty, fmt.Errorf("%w: failed to decode: %w", gocache.ErrInvalidValue, err)
 	}
 
 	return value, nil
@@ -101,11 +127,19 @@ func (vc *ValkeyCache[T]) Get(ctx context.Context, key string) (T, error) {
 func (vc *ValkeyCache[T]) Set(ctx context.Context, key string, value T) (bool, error) {
 	data, err := vc.codec.Encode(value)
 	if err != nil {
-		return false, fmt.Errorf("failed to encode the cache value: %w", err)
+		return false, fmt.Errorf("%w: failed to encode: %w", gocache.ErrInvalidValue, err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, vc.timeout)
+	defer cancel()
+
+	client, err := vc.connector.get(ctx)
+	if err != nil {
+		return false, err
 	}
 
 	// The GET option returns the previous value, or nil if the key did not exist.
-	builder := vc.client.B().Set().Key(vc.keys.Key(key)).Value(string(data)).Get()
+	builder := client.B().Set().Key(vc.keys.Key(key)).Value(string(data)).Get()
 
 	var command valkey.Completed
 
@@ -115,7 +149,7 @@ func (vc *ValkeyCache[T]) Set(ctx context.Context, key string, value T) (bool, e
 		command = builder.Build()
 	}
 
-	err = vc.client.Do(ctx, command).Error()
+	err = client.Do(ctx, command).Error()
 	if valkey.IsValkeyNil(err) {
 		return true, nil
 	}
@@ -125,17 +159,38 @@ func (vc *ValkeyCache[T]) Set(ctx context.Context, key string, value T) (bool, e
 
 // Delete the cache value by key.
 func (vc *ValkeyCache[T]) Delete(ctx context.Context, key string) (bool, error) {
-	count, err := vc.client.Do(ctx, vc.client.B().Unlink().Key(vc.keys.Key(key)).Build()).AsInt64()
+	ctx, cancel := context.WithTimeout(ctx, vc.timeout)
+	defer cancel()
+
+	client, err := vc.connector.get(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	count, err := client.Do(ctx, client.B().Unlink().Key(vc.keys.Key(key)).Build()).AsInt64()
 
 	return count > 0, err
 }
 
+// HealthCheck checks if the server responds.
+func (vc *ValkeyCache[T]) HealthCheck(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, vc.timeout)
+	defer cancel()
+
+	return vc.ping(ctx)
+}
+
 // Clear removes all keys with the configured prefix. Values that are written while it is running may remain.
 func (vc *ValkeyCache[T]) Clear(ctx context.Context) error {
+	client, err := vc.connector.get(ctx)
+	if err != nil {
+		return err
+	}
+
 	// Nodes include replicas of the cluster. Scanning them is redundant but harmless,
 	// because keys are always deleted through the root client which routes commands to primaries.
-	for _, node := range vc.client.Nodes() {
-		err := vc.clearNode(ctx, node)
+	for _, node := range client.Nodes() {
+		err := vc.clearNode(ctx, client, node)
 		if err != nil {
 			return err
 		}
@@ -146,10 +201,23 @@ func (vc *ValkeyCache[T]) Clear(ctx context.Context) error {
 
 // Close closes connections to the server. Values remain in the server. It is safe to call more than once.
 func (vc *ValkeyCache[T]) Close(_ context.Context) {
-	vc.client.Close()
+	vc.connector.close()
 }
 
-func (vc *ValkeyCache[T]) clearNode(ctx context.Context, node valkey.Client) error {
+func (vc *ValkeyCache[T]) ping(ctx context.Context) error {
+	client, err := vc.connector.get(ctx)
+	if err != nil {
+		return err
+	}
+
+	return client.Do(ctx, client.B().Ping().Build()).Error()
+}
+
+func (vc *ValkeyCache[T]) clearNode(
+	ctx context.Context,
+	client valkey.Client,
+	node valkey.Client,
+) error {
 	var cursor uint64
 
 	for {
@@ -164,10 +232,10 @@ func (vc *ValkeyCache[T]) clearNode(ctx context.Context, node valkey.Client) err
 		// Keys may belong to different slots, so they can not be deleted in one command.
 		commands := make(valkey.Commands, 0, len(entry.Elements))
 		for _, key := range entry.Elements {
-			commands = append(commands, vc.client.B().Unlink().Key(key).Build())
+			commands = append(commands, client.B().Unlink().Key(key).Build())
 		}
 
-		for _, result := range vc.client.DoMulti(ctx, commands...) {
+		for _, result := range client.DoMulti(ctx, commands...) {
 			err := result.Error()
 			if err != nil {
 				return err

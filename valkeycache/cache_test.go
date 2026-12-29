@@ -3,6 +3,8 @@ package valkeycache
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"testing"
@@ -26,7 +28,11 @@ func serverConfig(address string) remotecache.ServerConfig {
 func newCache[T any](t *testing.T, server remotecache.ServerConfig) gocache.Cache[T] {
 	t.Helper()
 
-	cache, err := NewValkeyCache(context.Background(), ValkeyCacheConfig{ServerConfig: server}, remotecache.StoreOptions[T]{})
+	cache, err := NewValkeyCache(
+		context.Background(),
+		ValkeyCacheConfig{ServerConfig: server},
+		remotecache.StoreOptions[T]{},
+	)
 	if err != nil {
 		t.Fatalf("failed to create cache: %s", err)
 	}
@@ -36,7 +42,11 @@ func newCache[T any](t *testing.T, server remotecache.ServerConfig) gocache.Cach
 	return cache
 }
 
-func newSuite(server remotecache.ServerConfig, runID string, advance func(time.Duration)) cachetest.Suite {
+func newSuite(
+	server remotecache.ServerConfig,
+	runID string,
+	advance func(time.Duration),
+) cachetest.Suite {
 	withPrefix := func(prefix string) remotecache.ServerConfig {
 		result := server
 		result.KeyPrefix = runID + prefix
@@ -151,7 +161,11 @@ func TestNewValkeyCache_TLS(t *testing.T) {
 	// The certificate is not signed by a system CA.
 	conf.TLS = &remotecache.TLSConfig{}
 
-	_, err := NewValkeyCache(context.Background(), ValkeyCacheConfig{ServerConfig: conf}, remotecache.StoreOptions[string]{})
+	_, err := NewValkeyCache(
+		context.Background(),
+		ValkeyCacheConfig{ServerConfig: conf},
+		remotecache.StoreOptions[string]{},
+	)
 	if err == nil {
 		t.Error("expected an error with an untrusted certificate")
 	}
@@ -162,7 +176,11 @@ func TestNewValkeyCache_Unreachable(t *testing.T) {
 	conf := serverConfig(server.Addr())
 	server.Close()
 
-	_, err := NewValkeyCache(context.Background(), ValkeyCacheConfig{ServerConfig: conf}, remotecache.StoreOptions[string]{})
+	_, err := NewValkeyCache(
+		context.Background(),
+		ValkeyCacheConfig{ServerConfig: conf},
+		remotecache.StoreOptions[string]{},
+	)
 	if err == nil {
 		t.Error("expected an error if the server is unreachable")
 	}
@@ -184,6 +202,97 @@ func TestValkeyCache_ServerError(t *testing.T) {
 	} {
 		if err == nil || errors.Is(err, gocache.ErrCacheMiss) {
 			t.Errorf("%s: got %v, want the server error", name, err)
+		}
+	}
+}
+
+func newLazyCache(t *testing.T, server remotecache.ServerConfig) gocache.Cache[string] {
+	t.Helper()
+
+	server.LazyConnect = true
+
+	cache, err := NewValkeyCache(
+		context.Background(),
+		ValkeyCacheConfig{ServerConfig: server},
+		remotecache.StoreOptions[string]{
+			Logger: slog.New(slog.DiscardHandler),
+		},
+	)
+	if err != nil {
+		t.Fatalf("failed to create cache: %s", err)
+	}
+
+	t.Cleanup(func() { cache.Close(context.Background()) })
+
+	return cache
+}
+
+// The cache is created while the server is down, connects when it is up, and survives an outage.
+func TestValkeyCache_LazyConnect(t *testing.T) {
+	ctx := context.Background()
+	server := miniredis.RunT(t)
+	conf := serverConfig(server.Addr())
+	server.Close()
+
+	cache := newLazyCache(t, conf)
+
+	// Each connection that was broken by the outage may fail once, so results are not stable immediately.
+	waitFor := func(up bool) {
+		t.Helper()
+
+		for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(20 * time.Millisecond) {
+			_, err := cache.Set(ctx, "a", "1")
+			healthErr := cache.(gocache.HealthChecker).HealthCheck(ctx)
+
+			if (err == nil) == up && (healthErr == nil) == up {
+				return
+			}
+		}
+
+		t.Fatalf("timeout while waiting for the server, up: %t", up)
+	}
+
+	_, err := cache.Get(ctx, "a")
+	if err == nil || errors.Is(err, gocache.ErrCacheMiss) {
+		t.Fatalf("Get() without the server: got %v, want a connection error", err)
+	}
+
+	for range 2 {
+		if err := server.Restart(); err != nil {
+			t.Fatal(err)
+		}
+
+		waitFor(true)
+
+		server.Close()
+		waitFor(false)
+	}
+}
+
+// The server accepts connections but never replies.
+func TestValkeyCache_OperationTimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	conf := serverConfig(listener.Addr().String())
+	conf.OperationTimeout = goutils.Duration(100 * time.Millisecond)
+	cache := newLazyCache(t, conf)
+
+	for name, call := range map[string]func(context.Context) error{
+		"Get":    func(ctx context.Context) error { _, err := cache.Get(ctx, "a"); return err },
+		"Set":    func(ctx context.Context) error { _, err := cache.Set(ctx, "a", "1"); return err },
+		"Delete": func(ctx context.Context) error { _, err := cache.Delete(ctx, "a"); return err },
+	} {
+		start := time.Now()
+		if err := call(context.Background()); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Errorf("%s: took %s", name, elapsed)
 		}
 	}
 }

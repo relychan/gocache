@@ -220,3 +220,18 @@ func TestTelemetryCache_Type(t *testing.T) {
 		t.Errorf("Type(): got %q, want stub", got)
 	}
 }
+
+type checkedCache struct{ stubCache }
+
+func (*checkedCache) HealthCheck(context.Context) error { return errStore }
+
+func TestTelemetryCache_HealthCheck(t *testing.T) {
+	for want, store := range map[error]gocache.Cache[string]{nil: &stubCache{}, errStore: &checkedCache{}} {
+		err := newFixture(t, store, "").cache.(gocache.HealthChecker).HealthCheck(
+			context.Background(),
+		)
+		if !errors.Is(err, want) {
+			t.Errorf("HealthCheck(): got %v, want %v", err, want)
+		}
+	}
+}

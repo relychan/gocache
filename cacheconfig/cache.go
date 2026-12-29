@@ -3,7 +3,6 @@ package cacheconfig
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/relychan/gocache"
 	"github.com/relychan/gocache/memorycache"
@@ -13,12 +12,7 @@ import (
 )
 
 // Options holds optional dependencies of stores. The zero value is ready to use.
-type Options[T any] struct {
-	remotecache.StoreOptions[T]
-
-	// Logger is used by the memory store. Defaults to [slog.Default].
-	Logger *slog.Logger
-}
+type Options[T any] = remotecache.StoreOptions[T]
 
 // NewCacheFromConfig creates a cache store from the configuration.
 func NewCacheFromConfig[T any](
@@ -31,13 +25,29 @@ func NewCacheFromConfig[T any](
 		return nil, err
 	}
 
+	return newStore(ctx, config, options, false)
+}
+
+// newStore creates the store. Remote stores connect lazily if it is enabled by either the config or the parameter.
+func newStore[T any](
+	ctx context.Context,
+	config CacheConfig,
+	options Options[T],
+	lazyConnect bool,
+) (gocache.Cache[T], error) {
 	switch conf := config.Interface().(type) {
 	case *memorycache.MemoryCacheConfig:
 		return memorycache.NewMemoryCache[T](conf.CacheOptions, options.Logger)
 	case *rediscache.RedisCacheConfig:
-		return rediscache.NewRedisCache(ctx, *conf, options.StoreOptions)
+		redisConf := *conf
+		redisConf.LazyConnect = conf.LazyConnect || lazyConnect
+
+		return rediscache.NewRedisCache(ctx, redisConf, options)
 	case *valkeycache.ValkeyCacheConfig:
-		return valkeycache.NewValkeyCache(ctx, *conf, options.StoreOptions)
+		valkeyConf := *conf
+		valkeyConf.LazyConnect = conf.LazyConnect || lazyConnect
+
+		return valkeycache.NewValkeyCache(ctx, valkeyConf, options)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedCacheType, config.Type())
 	}

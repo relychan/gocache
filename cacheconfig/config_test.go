@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"reflect"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/hasura/goenvconf"
 	"github.com/pb33f/go-yaml"
 	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/cachemanager"
 	"github.com/relychan/gocache/memorycache"
 	"github.com/relychan/gocache/rediscache"
 	"github.com/relychan/gocache/remotecache"
@@ -57,14 +60,19 @@ ttl: 5m
 		"memory": {
 			`{"type":"memory","capacity":5,"ttl":"1m"}`,
 			"type: memory\ncapacity: 5\nttl: 1m",
-			&memorycache.MemoryCacheConfig{CacheOptions: gocache.CacheOptions{Capacity: 5, TTL: goutils.Duration(time.Minute)}},
+			&memorycache.MemoryCacheConfig{
+				CacheOptions: gocache.CacheOptions{Capacity: 5, TTL: goutils.Duration(time.Minute)},
+			},
 		},
 		"redis": {
 			`{"type":"redis","poolSize":3,"readTimeout":"3s",` + serverJSON + `}`,
 			"type: redis\npoolSize: 3\nreadTimeout: 3s" + serverYAML,
 			&rediscache.RedisCacheConfig{
-				ServerConfig:    server,
-				RedisPoolConfig: rediscache.RedisPoolConfig{PoolSize: 3, ReadTimeout: goutils.Duration(3 * time.Second)},
+				ServerConfig: server,
+				RedisPoolConfig: rediscache.RedisPoolConfig{
+					PoolSize:    3,
+					ReadTimeout: goutils.Duration(3 * time.Second),
+				},
 			},
 		},
 		"valkey": {
@@ -146,14 +154,26 @@ func TestCacheConfig_InvalidType(t *testing.T) {
 		}
 	}
 
-	if _, err := NewCacheFromConfig(context.Background(), CacheConfig{}, Options[string]{}); !errors.Is(err, ErrCacheTypeRequired) {
+	if _, err := NewCacheFromConfig(
+		context.Background(),
+		CacheConfig{},
+		Options[string]{},
+	); !errors.Is(
+		err,
+		ErrCacheTypeRequired,
+	) {
 		t.Errorf("empty config: got %v, want ErrCacheTypeRequired", err)
 	}
 }
 
 func TestCacheConfig_ClusterDatabase(t *testing.T) {
 	server := remotecache.ServerConfig{
-		Addresses: goenvconf.NewEnvStringSliceValue([]string{"a:1"}), Cluster: true, DB: 1, KeyPrefix: "a",
+		Addresses: goenvconf.NewEnvStringSliceValue(
+			[]string{"a:1"},
+		),
+		Cluster:   true,
+		DB:        1,
+		KeyPrefix: "a",
 	}
 
 	if err := (rediscache.RedisCacheConfig{ServerConfig: server}).Validate(); err == nil {
@@ -185,8 +205,166 @@ func TestNewCacheFromConfig(t *testing.T) {
 		}
 		defer cache.Close(ctx)
 
-		if inserted, err := cache.Set(ctx, "a", "1"); cache.Type() != name || !inserted || err != nil {
+		if inserted, err := cache.Set(
+			ctx,
+			"a",
+			"1",
+		); cache.Type() != name || !inserted ||
+			err != nil {
 			t.Errorf("%s: got type %s, inserted %t, error %v", name, cache.Type(), inserted, err)
 		}
 	}
+}
+
+func TestCacheManagerConfig_Encoding(t *testing.T) {
+	want := CacheManagerConfig{
+		Stores: []CacheConfig{
+			NewCacheConfig(&rediscache.RedisCacheConfig{ServerConfig: remotecache.ServerConfig{
+				Addresses:        goenvconf.NewEnvStringSliceValue([]string{"a:1"}),
+				KeyPrefix:        "users",
+				OperationTimeout: goutils.Duration(200 * time.Millisecond),
+				LazyConnect:      true,
+			}}),
+			NewCacheConfig(&memorycache.MemoryCacheConfig{CacheOptions: gocache.CacheOptions{Capacity: 5}}),
+		},
+		HealthCheck: cachemanager.HealthCheckConfig{Interval: goutils.Duration(10 * time.Second)},
+	}
+	unmarshalYAML := func(b []byte, v any) error { return yaml.Unmarshal(b, v) }
+
+	check := func(name string, input []byte, unmarshal func([]byte, any) error) {
+		t.Helper()
+
+		var got CacheManagerConfig
+		if err := unmarshal(input, &got); err != nil {
+			t.Fatalf("%s: %s", name, err)
+		}
+
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v from %s", name, got, input)
+		}
+	}
+
+	check("json", []byte(`{"stores":[{"type":"redis","addresses":{"value":["a:1"]},"keyPrefix":"users",`+
+		`"operationTimeout":"200ms","lazyConnect":true},{"type":"memory","capacity":5}],"healthCheck":{"interval":"10s"}}`), json.Unmarshal)
+	check("yaml", []byte(`
+stores:
+  - type: redis
+    addresses:
+      value: ["a:1"]
+    keyPrefix: users
+    operationTimeout: 200ms
+    lazyConnect: true
+  - type: memory
+    capacity: 5
+healthCheck:
+  interval: 10s
+`), unmarshalYAML)
+
+	jsonOutput, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check("json round trip", jsonOutput, json.Unmarshal)
+
+	yamlOutput, err := yaml.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check("yaml round trip", yamlOutput, unmarshalYAML)
+}
+
+func TestCacheManagerConfig_Validate(t *testing.T) {
+	for input, want := range map[string]error{
+		`{}`: cachemanager.ErrStoreRequired,
+		`{"stores":[{"type":"memory"},{"type":"redis","keyPrefix":"a"}]}`: remotecache.ErrAddressRequired,
+	} {
+		var config CacheManagerConfig
+		if err := json.Unmarshal([]byte(input), &config); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := NewCacheManagerFromConfig(context.Background(), config, Options[string]{}); !errors.Is(err, want) {
+			t.Errorf("%s: got %v, want %v", input, err, want)
+		}
+	}
+}
+
+// The service starts while Redis and Valkey are down, uses the memory store, and switches when Redis is up.
+func TestNewCacheManagerFromConfig_Failover(t *testing.T) {
+	ctx := context.Background()
+	redisServer, valkeyServer := miniredis.RunT(t), miniredis.RunT(t)
+	redisAddress, valkeyAddress := redisServer.Addr(), valkeyServer.Addr()
+
+	redisServer.Close()
+	valkeyServer.Close()
+
+	var config CacheManagerConfig
+
+	err := json.Unmarshal([]byte(`{"healthCheck":{"interval":"20ms"},"stores":[
+		{"type":"redis","addresses":{"value":["`+redisAddress+`"]},"keyPrefix":"a","operationTimeout":"300ms"},
+		{"type":"valkey","addresses":{"value":["`+valkeyAddress+`"]},"keyPrefix":"a","operationTimeout":"300ms"},
+		{"type":"memory"}]}`), &config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache, err := NewCacheManagerFromConfig(
+		ctx,
+		config,
+		Options[string]{Logger: slog.New(slog.DiscardHandler)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close(ctx)
+
+	waitActive := func(want gocache.CacheType) {
+		t.Helper()
+
+		for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+			for _, status := range cache.(*cachemanager.CacheManager[string]).Status() {
+				if status.Active && status.Type == want {
+					return
+				}
+			}
+		}
+
+		t.Fatalf("timeout while waiting for the %s store", want)
+	}
+
+	check := func(value string) {
+		t.Helper()
+
+		if _, err := cache.Set(ctx, "k", value); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, err := cache.Get(ctx, "k"); err != nil || got != value {
+			t.Fatalf("got (%q, %v), want %q", got, err, value)
+		}
+	}
+
+	waitActive("memory")
+	check("1")
+
+	if err := valkeyServer.Restart(); err != nil {
+		t.Fatal(err)
+	}
+
+	waitActive("valkey")
+	check("2")
+
+	if err := redisServer.Restart(); err != nil {
+		t.Fatal(err)
+	}
+
+	waitActive("redis")
+	check("3")
+
+	redisServer.Close()
+	check("4")
+	waitActive("valkey")
+	check("5")
 }

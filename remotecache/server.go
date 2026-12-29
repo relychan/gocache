@@ -2,6 +2,7 @@ package remotecache
 
 import (
 	"crypto/tls"
+	"log/slog"
 
 	"github.com/hasura/goenvconf"
 )
@@ -28,6 +29,17 @@ type StoreOptions[T any] struct {
 	Codec Codec[T]
 	// GetEnv reads environment variables that are referenced by the config. Defaults to the process environment.
 	GetEnv goenvconf.GetEnvFunc
+	// Logger defaults to [slog.Default].
+	Logger *slog.Logger
+}
+
+// GetLogger returns the configured logger, or the default logger.
+func (so StoreOptions[T]) GetLogger() *slog.Logger {
+	if so.Logger == nil {
+		return slog.Default()
+	}
+
+	return so.Logger
 }
 
 // GetCodec returns the configured codec, or the default codec.

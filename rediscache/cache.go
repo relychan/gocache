@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -25,9 +26,12 @@ type RedisCache[T any] struct {
 	codec  remotecache.Codec[T]
 	keys   remotecache.Keyspace
 	ttl    time.Duration
+	// timeout of each Get, Set and Delete call.
+	timeout time.Duration
 }
 
-// NewRedisCache creates a Redis cache store. It returns an error if the server can not be reached.
+// NewRedisCache creates a Redis cache store. It returns an error if the server can not be reached,
+// unless LazyConnect is enabled.
 func NewRedisCache[T any](
 	ctx context.Context,
 	conf RedisCacheConfig,
@@ -50,20 +54,37 @@ func NewRedisCache[T any](
 
 	client := redis.NewUniversalClient(newClientOptions(conf, server))
 
+	result := &RedisCache[T]{
+		client:  client,
+		codec:   options.GetCodec(),
+		keys:    remotecache.NewKeyspace(conf.KeyPrefix),
+		ttl:     conf.GetTTL(),
+		timeout: conf.GetOperationTimeout(),
+	}
+
+	if conf.LazyConnect {
+		// The client connects on demand, so the check is only useful for reporting problems early.
+		err = result.HealthCheck(ctx)
+		if err != nil {
+			options.GetLogger().
+				WarnContext(ctx, "redis is unavailable, will retry later", slog.Any("error", err))
+		}
+
+		return result, nil
+	}
+
 	err = client.Ping(ctx).Err()
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to connect to redis: %w", err), client.Close())
 	}
 
-	return &RedisCache[T]{
-		client: client,
-		codec:  options.GetCodec(),
-		keys:   remotecache.NewKeyspace(conf.KeyPrefix),
-		ttl:    conf.GetTTL(),
-	}, nil
+	return result, nil
 }
 
-var _ gocache.Cache[[]byte] = (*RedisCache[[]byte])(nil)
+var (
+	_ gocache.Cache[[]byte] = (*RedisCache[[]byte])(nil)
+	_ gocache.HealthChecker = (*RedisCache[[]byte])(nil)
+)
 
 // Type returns the type name of the cache store.
 func (*RedisCache[T]) Type() gocache.CacheType {
@@ -73,6 +94,9 @@ func (*RedisCache[T]) Type() gocache.CacheType {
 // Get the cache value by key.
 func (rc *RedisCache[T]) Get(ctx context.Context, key string) (T, error) {
 	var empty T
+
+	ctx, cancel := context.WithTimeout(ctx, rc.timeout)
+	defer cancel()
 
 	data, err := rc.client.Get(ctx, rc.keys.Key(key)).Bytes()
 	if err != nil {
@@ -85,7 +109,7 @@ func (rc *RedisCache[T]) Get(ctx context.Context, key string) (T, error) {
 
 	value, err := rc.codec.Decode(data)
 	if err != nil {
-		return empty, fmt.Errorf("failed to decode the cache value: %w", err)
+		return empty, fmt.Errorf("%w: failed to decode: %w", gocache.ErrInvalidValue, err)
 	}
 
 	return value, nil
@@ -96,8 +120,11 @@ func (rc *RedisCache[T]) Get(ctx context.Context, key string) (T, error) {
 func (rc *RedisCache[T]) Set(ctx context.Context, key string, value T) (bool, error) {
 	data, err := rc.codec.Encode(value)
 	if err != nil {
-		return false, fmt.Errorf("failed to encode the cache value: %w", err)
+		return false, fmt.Errorf("%w: failed to encode: %w", gocache.ErrInvalidValue, err)
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, rc.timeout)
+	defer cancel()
 
 	// The GET option returns the previous value, or nil if the key did not exist.
 	err = rc.client.SetArgs(ctx, rc.keys.Key(key), data, redis.SetArgs{
@@ -113,9 +140,20 @@ func (rc *RedisCache[T]) Set(ctx context.Context, key string, value T) (bool, er
 
 // Delete the cache value by key.
 func (rc *RedisCache[T]) Delete(ctx context.Context, key string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, rc.timeout)
+	defer cancel()
+
 	count, err := rc.client.Unlink(ctx, rc.keys.Key(key)).Result()
 
 	return count > 0, err
+}
+
+// HealthCheck checks if the server responds.
+func (rc *RedisCache[T]) HealthCheck(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, rc.timeout)
+	defer cancel()
+
+	return rc.client.Ping(ctx).Err()
 }
 
 // Clear removes all keys with the configured prefix. Values that are written while it is running may remain.

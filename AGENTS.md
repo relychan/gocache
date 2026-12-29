@@ -18,7 +18,8 @@ gocache/
 ├── remotecache/          # Shared by remote stores: ServerConfig, TLSConfig, Codec[T], Keyspace
 ├── rediscache/           # RedisCache[T]: go-redis store
 ├── valkeycache/          # ValkeyCache[T]: valkey-go store
-├── cacheconfig/          # CacheConfig: decodes any store config by its type field; NewCacheFromConfig
+├── cachemanager/         # CacheManager[T]: fallback, health checks and removal of stale keys
+├── cacheconfig/          # CacheConfig: decodes any store config by its type field; CacheManagerConfig; constructors from configs
 ├── telemetrycache/
 │   ├── cache.go          # TelemetryCache[T]: decorator adding spans and metrics
 │   └── metrics.go        # Metric instruments and status attributes
@@ -26,7 +27,7 @@ gocache/
 └── testdata/             # Start script of the integration test servers in compose.yaml
 ```
 
-`gocache` must not import its subpackages. `memorycache`, `remotecache` and `telemetrycache` depend only on `gocache`. `rediscache` and `valkeycache` may also use `remotecache`, but not each other. Only `cacheconfig` imports all stores.
+`gocache` must not import its subpackages. `memorycache`, `remotecache`, `cachemanager` and `telemetrycache` depend only on `gocache`. `rediscache` and `valkeycache` may also use `remotecache`, but not each other. Only `cacheconfig` imports all stores.
 
 ## Common Commands
 
@@ -60,6 +61,11 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
   - `Clear` scans and unlinks keys under `keyPrefix` on every node. Never replace it with `FLUSHDB`; the database may be shared.
   - Keys are stored as `<keyPrefix>:<key>`. `[]byte` and `string` values are stored as they are, other types in JSON. Changing either format invalidates existing data.
   - `Close` closes connections only; values remain in the server.
+  - `operationTimeout` bounds `Get`, `Set` and `Delete`. It is required: valkey-go retries reads until the context is done.
+  - valkey-go can not create a client without a reachable server, so `valkeycache/connector.go` creates it on demand.
+  - Wrap codec errors with `gocache.ErrInvalidValue`; `CacheManager` must not treat them as store failures.
+- **`CacheManager`** is not a store type: it has no `CacheType` constant and `Type` returns the type of the active store. It must not return stale values after a failover. A store that misses a write records the key in its journal, and the key is skipped by reads and deleted from the store before it is healthy. Fallback stores are cleared when a preferred store is active again.
+- Stores that depend on a server implement `gocache.HealthChecker`. Decorators must forward it.
 - `TelemetryCache` uses the global tracer provider unless `WithTracerProvider` is given. Keys may be sensitive, so they are written to the `cache.key` span attribute only with `WithKeyAttribute`. Never put keys in metric attributes; that would be unbounded cardinality.
 - The span attribute `cache.exist` means the key existed before the operation, so for `Set` it is the negation of the returned `bool`.
 - Metric names (`[prefix.]cache.get_total`, `cache.get_total_time`, `cache.set_total_time`, `cache.delete_total_time`, `cache.clear_total_time`) and the `status` values (`hit`, `miss`, `success`, `error`) are externally visible. Treat renaming them as a breaking change.

@@ -14,6 +14,9 @@ import (
 // ErrCacheMiss represents the cache miss error.
 var ErrCacheMiss = errors.New("cache_miss")
 
+// ErrInvalidValue occurs when a value can not be encoded or decoded. The store itself is working.
+var ErrInvalidValue = errors.New("invalid cache value")
+
 // CacheType represents the type enum of the cache store.
 type CacheType string
 
@@ -35,6 +38,12 @@ type Cache[T any] interface {
 	Clear(ctx context.Context) error
 	// Close stops background work and releases resources. The cache should not be used afterwards.
 	Close(ctx context.Context)
+}
+
+// HealthChecker is an optional interface of cache stores that depend on an external service.
+type HealthChecker interface {
+	// HealthCheck returns an error if the store is not able to serve requests.
+	HealthCheck(ctx context.Context) error
 }
 
 // CacheConfig abstracts the configuration of a cache store.

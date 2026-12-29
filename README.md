@@ -8,6 +8,7 @@ gocache provides a generic cache interface for Go, with in-memory, Redis and Val
 | `memorycache`       | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
 | `rediscache`        | Redis store backed by [go-redis](https://github.com/redis/go-redis)                     |
 | `valkeycache`       | Valkey store backed by [valkey-go](https://github.com/valkey-io/valkey-go)              |
+| `cachemanager`      | Falls back to other stores while the preferred store is unavailable                     |
 | `cacheconfig`       | Creates any store from a JSON or YAML config                                            |
 | `remotecache`       | Connection options and value codecs shared by the Redis and Valkey stores               |
 | `telemetrycache`    | Wrapper that adds traces and metrics to any `Cache[T]`                                  |
@@ -111,7 +112,8 @@ cache, err := cacheconfig.NewCacheFromConfig(ctx, config, cacheconfig.Options[Us
 
 To avoid importing every client, create a single store with `rediscache.NewRedisCache` or `valkeycache.NewValkeyCache`.
 
-- The constructor returns an error if the server is unreachable.
+- The constructor returns an error if the server is unreachable. Enable `lazyConnect` to start anyway and connect later.
+- If the server fails later, operations return an error other than `ErrCacheMiss` within `operationTimeout`, and work again when the server is back. Treat any `Get` error as a miss, or use the [cache manager](#cache-manager).
 - Keys are stored as `<keyPrefix>:<key>`. `Clear` removes every key with the prefix and nothing else, so caches that share a database need different prefixes.
 - `string` and `[]byte` values are stored as they are, and other types in JSON. Set `Codec` in the options to change the encoding.
 - `Close` closes connections. Values remain in the server.
@@ -134,6 +136,9 @@ To avoid importing every client, create a single store with `rediscache.NewRedis
 | `clientName`  |              | Connection name shown on the server                                                                  |
 | `dialTimeout` | `5s`         | Timeout for new connections                                                                          |
 
+| `operationTimeout` | `1s`    | Timeout for each `Get`, `Set` and `Delete`, including retries. `Clear` is limited by the context only |
+| `lazyConnect` | `false`      | Logs a warning instead of failing if the server is unreachable at startup                            |
+
 ### Redis options
 
 Defaults come from go-redis: `readTimeout`, `writeTimeout`, `maxRetries`, `poolSize`, `poolTimeout`, `minIdleConns`, `maxIdleConns`, `maxActiveConns`, `connMaxIdleTime`, `connMaxLifetime`.
@@ -141,6 +146,54 @@ Defaults come from go-redis: `readTimeout`, `writeTimeout`, `maxRetries`, `poolS
 ### Valkey options
 
 Defaults come from valkey-go, which shares a few connections instead of using a pool: `connWriteTimeout`, `connLifetime`, `pipelineMultiplex` (2^n connections per node, up to 8).
+
+## Cache manager
+
+The manager sends operations to the first healthy store in the list, and switches back when a preferred store recovers.
+
+```yaml
+stores:
+  - type: redis
+    addresses:
+      value: ["localhost:6379"]
+    keyPrefix: users
+    ttl: 5m
+    operationTimeout: 200ms
+  - type: memory
+    capacity: 10000
+    ttl: 1m
+healthCheck:
+  interval: 5s
+```
+
+```go
+var config cacheconfig.CacheManagerConfig
+if err := yaml.Unmarshal(data, &config); err != nil {
+	log.Fatal(err)
+}
+
+cache, err := cacheconfig.NewCacheManagerFromConfig(ctx, config, cacheconfig.Options[User]{})
+```
+
+To use custom stores, pass any list of `Cache[T]` to `cachemanager.NewCacheManager`. The manager owns the stores and closes them.
+
+- **Fallback**: if an operation fails, the same call is retried on the next store. A miss is a valid result and does not reach the next store. The manager is not a multi-level cache.
+- **Unhealthy**: a store is skipped after `failureThreshold` consecutive failed operations, or one failed health check. If every store fails, operations return `ErrNoAvailableStore`.
+- **Recovery**: the store is used again after `successThreshold` consecutive successful health checks. Keys that were written or deleted during the outage are removed from it first, so it does not return stale values. If there are more than 10,000 such keys, the whole store is cleared.
+- **Fallback stores are cleared** after a preferred store recovers.
+- **Startup**: remote stores in the config always use `lazyConnect`.
+- **Timeouts**: if the context of the caller expires, there is no time left for the next store. Use an `operationTimeout` shorter than the deadline of callers.
+
+Each process tracks health and stale keys by itself. If one instance fails over while others still use Redis, they can see different values, and stale keys are forgotten if the process restarts during an outage. Set a `ttl` to limit how long that lasts.
+
+| `healthCheck` field | Default | Description                                                |
+| ------------------- | ------- | ---------------------------------------------------------- |
+| `interval`          | `5s`    | Interval between health checks of each store               |
+| `timeout`           | `1s`    | Timeout of each health check                               |
+| `failureThreshold`  | `3`     | Consecutive failed operations that make a store unhealthy  |
+| `successThreshold`  | `2`     | Consecutive successful checks that make a store healthy    |
+
+Custom stores can implement `gocache.HealthChecker`. Stores without it are assumed to pass health checks. `CacheManager.Status` returns the health of every store, and `Type` returns the type of the active store, so `cache.system.name` in traces shows which store served the call or was tried first.
 
 ## Observability
 
