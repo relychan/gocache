@@ -38,6 +38,7 @@ func NewCacheManagerFromConfig[T any](
 	ctx context.Context,
 	conf CacheManagerConfig,
 	options Options[T],
+	opts ...cachemanager.Option,
 ) (gocache.Cache[T], error) {
 	err := conf.Validate()
 	if err != nil {
@@ -49,9 +50,7 @@ func NewCacheManagerFromConfig[T any](
 	for i, config := range conf.Stores {
 		store, err := newStore(ctx, config, options, true)
 		if err != nil {
-			for _, created := range stores {
-				created.Close(ctx)
-			}
+			closeStores(ctx, stores)
 
 			return nil, fmt.Errorf("stores[%d]: %w", i, err)
 		}
@@ -59,5 +58,18 @@ func NewCacheManagerFromConfig[T any](
 		stores = append(stores, store)
 	}
 
-	return cachemanager.NewCacheManager(stores, conf.HealthCheck, options.Logger)
+	manager, err := cachemanager.NewCacheManager(stores, conf.HealthCheck, options.Logger, opts...)
+	if err != nil {
+		closeStores(ctx, stores)
+
+		return nil, err
+	}
+
+	return manager, nil
+}
+
+func closeStores[T any](ctx context.Context, stores []gocache.Cache[T]) {
+	for _, store := range stores {
+		store.Close(ctx)
+	}
 }

@@ -18,7 +18,7 @@ gocache/
 ├── remotecache/          # Shared by remote stores: ServerConfig, TLSConfig, Codec[T], Keyspace
 ├── rediscache/           # RedisCache[T]: go-redis store
 ├── valkeycache/          # ValkeyCache[T]: valkey-go store
-├── cachemanager/         # CacheManager[T]: fallback, health checks and removal of stale keys
+├── cachemanager/         # CacheManager[T]: fallback, health checks, removal of stale keys, spans and metrics of each store
 ├── cacheconfig/          # CacheConfig: decodes any store config by its type field; CacheManagerConfig; constructors from configs
 ├── telemetrycache/
 │   ├── cache.go          # TelemetryCache[T]: decorator adding spans and metrics
@@ -68,7 +68,7 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
 - Stores that depend on a server implement `gocache.HealthChecker`. Decorators must forward it.
 - `TelemetryCache` uses the global tracer provider unless `WithTracerProvider` is given. Keys may be sensitive, so they are written to the `cache.key` span attribute only with `WithKeyAttribute`. Never put keys in metric attributes; that would be unbounded cardinality.
 - The span attribute `cache.exist` means the key existed before the operation, so for `Set` it is the negation of the returned `bool`.
-- Metric names (`[prefix.]cache.get_total`, `cache.get_total_time`, `cache.set_total_time`, `cache.delete_total_time`, `cache.clear_total_time`) and the `status` values (`hit`, `miss`, `success`, `error`) are externally visible. Treat renaming them as a breaking change.
+- Metric names (`[prefix.]rely_cache.get_total`, `rely_cache.get_total_time`, `rely_cache.set_total_time`, `rely_cache.delete_total_time`, `rely_cache.clear_total_time`) and the `status` values (`hit`, `miss`, `success`, `error`) and those of the manager in `cachemanager/telemetry.go` (`[prefix.]rely_cache.store.*`) are externally visible. Treat renaming them as a breaking change.
 
 ## Conventions
 

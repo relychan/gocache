@@ -37,7 +37,7 @@ func newMetrics(meter metric.Meter, metricsPrefix string) (*CacheMetrics, error)
 	meters := &CacheMetrics{}
 
 	meters.cacheGetCounter, err = meter.Int64Counter(
-		metricsPrefix+"cache.get_total",
+		metricsPrefix+"rely_cache.get_total",
 		metric.WithDescription("Total number of cache operations with hit status"),
 	)
 	if err != nil {
@@ -46,7 +46,7 @@ func newMetrics(meter metric.Meter, metricsPrefix string) (*CacheMetrics, error)
 
 	meters.cacheGetTotalTime, err = newDurationHistogram(
 		meter,
-		metricsPrefix+"cache.get_total_time",
+		metricsPrefix+"rely_cache.get_total_time",
 		"Total time taken to get cache entry requests, in seconds",
 	)
 	if err != nil {
@@ -55,7 +55,7 @@ func newMetrics(meter metric.Meter, metricsPrefix string) (*CacheMetrics, error)
 
 	meters.cacheSetTotalTime, err = newDurationHistogram(
 		meter,
-		metricsPrefix+"cache.set_total_time",
+		metricsPrefix+"rely_cache.set_total_time",
 		"Total time taken to set cache entry requests, in seconds",
 	)
 	if err != nil {
@@ -64,7 +64,7 @@ func newMetrics(meter metric.Meter, metricsPrefix string) (*CacheMetrics, error)
 
 	meters.cacheDeleteTotalTime, err = newDurationHistogram(
 		meter,
-		metricsPrefix+"cache.delete_total_time",
+		metricsPrefix+"rely_cache.delete_total_time",
 		"Total time taken to delete cache entry requests, in seconds",
 	)
 	if err != nil {
@@ -73,7 +73,7 @@ func newMetrics(meter metric.Meter, metricsPrefix string) (*CacheMetrics, error)
 
 	meters.cacheClearTotalTime, err = newDurationHistogram(
 		meter,
-		metricsPrefix+"cache.clear_total_time",
+		metricsPrefix+"rely_cache.clear_total_time",
 		"Total time taken to clear all cache entries, in seconds",
 	)
 	if err != nil {

@@ -136,9 +136,21 @@ func (s *store[T]) requestCheck() {
 	}
 }
 
-// check the health and remove stale values. It returns true if the health is changed.
-func (s *store[T]) check(ctx context.Context) (bool, error) {
-	err := s.probe(ctx)
+// staleKeys returns the number of keys to be removed. It is maxJournalKeys if the whole store will be cleared.
+func (s *store[T]) staleKeys() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.journal.all != 0 {
+		return maxJournalKeys
+	}
+
+	return len(s.journal.keys)
+}
+
+// update the health from the result of the probe, and remove stale values if it succeeded.
+// It returns true if the health is changed.
+func (s *store[T]) update(ctx context.Context, err error) (bool, error) {
 	if err == nil {
 		err = s.reconcile(ctx)
 	}

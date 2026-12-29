@@ -4,6 +4,7 @@ package cachemanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -35,18 +36,21 @@ type StoreStatus struct {
 // and is used again after health checks succeed. Before that, keys that were written during the outage
 // are removed from the store, so it does not return stale values.
 type CacheManager[T any] struct {
-	stores []*store[T]
-	logger *slog.Logger
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	stores    []*store[T]
+	logger    *slog.Logger
+	telemetry *telemetry
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 // NewCacheManager creates a cache manager. Stores are sorted by preference and owned by the manager,
 // which closes them. It logs to [slog.Default] if the logger is nil.
+// If it returns an error, the caller is responsible for closing the stores.
 func NewCacheManager[T any](
 	stores []gocache.Cache[T],
 	conf HealthCheckConfig,
 	logger *slog.Logger,
+	opts ...Option,
 ) (gocache.Cache[T], error) {
 	if len(stores) == 0 {
 		return nil, ErrStoreRequired
@@ -56,20 +60,31 @@ func NewCacheManager[T any](
 		logger = slog.Default()
 	}
 
-	// Close calls the cancel function.
-	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec
 	result := &CacheManager[T]{
 		stores: make([]*store[T], len(stores)),
 		logger: logger.With(
 			slog.String("type", "cache"),
 			slog.String("provider", "manager"),
 		),
-		cancel: cancel,
 	}
+
+	types := make([]gocache.CacheType, len(stores))
 
 	for i, cache := range stores {
 		result.stores[i] = newStore(cache, conf)
+		types[i] = cache.Type()
 	}
+
+	var err error
+
+	result.telemetry, err = newTelemetry(types, result.states, opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize metrics: %w", err)
+	}
+
+	// Close calls the cancel function.
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec
+	result.cancel = cancel
 
 	for i := range result.stores {
 		result.wg.Go(func() { result.watch(ctx, i, conf.GetInterval()) })
@@ -132,7 +147,11 @@ func (cm *CacheManager[T]) Get(ctx context.Context, key string) (T, error) {
 			continue
 		}
 
-		value, err := s.cache.Get(ctx, key)
+		storeCtx, end := cm.telemetry.start(ctx, i, operationGet)
+		value, err := s.cache.Get(storeCtx, key)
+
+		end(err)
+
 		if err == nil || errors.Is(err, gocache.ErrCacheMiss) {
 			s.succeed()
 
@@ -152,16 +171,26 @@ func (cm *CacheManager[T]) Get(ctx context.Context, key string) (T, error) {
 // Set adds or replaces the cache value by key in the first available store.
 // It returns true if the key was newly added to that store.
 func (cm *CacheManager[T]) Set(ctx context.Context, key string, value T) (bool, error) {
-	return cm.write(ctx, key, func(cache gocache.Cache[T]) (bool, error) {
-		return cache.Set(ctx, key, value)
-	})
+	return cm.write(
+		ctx,
+		key,
+		operationSet,
+		func(ctx context.Context, cache gocache.Cache[T]) (bool, error) {
+			return cache.Set(ctx, key, value)
+		},
+	)
 }
 
 // Delete the cache value by key. It returns true if the key was present in the first available store.
 func (cm *CacheManager[T]) Delete(ctx context.Context, key string) (bool, error) {
-	return cm.write(ctx, key, func(cache gocache.Cache[T]) (bool, error) {
-		return cache.Delete(ctx, key)
-	})
+	return cm.write(
+		ctx,
+		key,
+		operationDelete,
+		func(ctx context.Context, cache gocache.Cache[T]) (bool, error) {
+			return cache.Delete(ctx, key)
+		},
+	)
 }
 
 // Clear all stores. Stores that are not available are cleared before they are used again.
@@ -177,7 +206,11 @@ func (cm *CacheManager[T]) Clear(ctx context.Context) error {
 			continue
 		}
 
-		err := s.cache.Clear(ctx)
+		storeCtx, end := cm.telemetry.start(ctx, i, operationClear)
+		err := s.cache.Clear(storeCtx)
+
+		end(err)
+
 		if err == nil {
 			cleared = true
 
@@ -206,6 +239,11 @@ func (cm *CacheManager[T]) Close(ctx context.Context) {
 	cm.cancel()
 	cm.wg.Wait()
 
+	err := cm.telemetry.close()
+	if err != nil {
+		cm.logger.WarnContext(ctx, "failed to unregister metrics", slog.Any("error", err))
+	}
+
 	for _, s := range cm.stores {
 		s.cache.Close(ctx)
 	}
@@ -214,7 +252,8 @@ func (cm *CacheManager[T]) Close(ctx context.Context) {
 func (cm *CacheManager[T]) write(
 	ctx context.Context,
 	key string,
-	operation func(gocache.Cache[T]) (bool, error),
+	op operation,
+	call func(context.Context, gocache.Cache[T]) (bool, error),
 ) (bool, error) {
 	errs := []error{ErrNoAvailableStore}
 
@@ -224,7 +263,11 @@ func (cm *CacheManager[T]) write(
 			continue
 		}
 
-		result, err := operation(s.cache)
+		storeCtx, end := cm.telemetry.start(ctx, i, op)
+		result, err := call(storeCtx, s.cache)
+
+		end(err)
+
 		if err == nil {
 			s.endWrite(key, version)
 			cm.invalidateFallbacks(ctx, i, key)
@@ -246,12 +289,17 @@ func (cm *CacheManager[T]) write(
 
 // invalidateFallbacks removes the old value that was written to less preferred stores in a recent failover.
 func (cm *CacheManager[T]) invalidateFallbacks(ctx context.Context, active int, key string) {
-	for _, s := range cm.stores[active+1:] {
+	for i := active + 1; i < len(cm.stores); i++ {
+		s := cm.stores[i]
 		if !s.isUsed() {
 			continue
 		}
 
-		_, err := s.cache.Delete(ctx, key)
+		storeCtx, end := cm.telemetry.start(ctx, i, operationDelete)
+		_, err := s.cache.Delete(storeCtx, key)
+
+		end(err)
+
 		if err != nil {
 			s.addStaleKey(key)
 		}
@@ -275,7 +323,7 @@ func (cm *CacheManager[T]) shouldFallback(ctx context.Context, index int, err er
 	}
 
 	if s.fail() {
-		cm.logUnhealthy(ctx, index, err)
+		cm.reportUnhealthy(ctx, index, err)
 	}
 
 	return true
@@ -309,12 +357,27 @@ func (cm *CacheManager[T]) watch(ctx context.Context, index int, interval time.D
 func (cm *CacheManager[T]) check(ctx context.Context, index int) {
 	s := cm.stores[index]
 
-	changed, err := s.check(ctx)
+	startTime := time.Now()
+	err := s.probe(ctx)
+
+	if ctx.Err() != nil {
+		// The manager is closing.
+		return
+	}
+
+	cm.telemetry.recordHealthCheck(ctx, index, time.Since(startTime), err)
+
+	changed, err := s.update(ctx, err)
+	if changed {
+		cm.telemetry.traceHealthChange(ctx, index, startTime, err)
+	}
+
 	if changed && err != nil {
-		cm.logUnhealthy(ctx, index, err)
+		cm.reportUnhealthy(ctx, index, err)
 	}
 
 	if changed && err == nil {
+		cm.telemetry.recordHealthChange(ctx, index, statusHealthy)
 		cm.logger.InfoContext(ctx, "cache store is healthy again", cm.storeAttrs(index)...)
 	}
 
@@ -342,7 +405,27 @@ func (cm *CacheManager[T]) hasCleanStoreBefore(index int) bool {
 	return false
 }
 
-func (cm *CacheManager[T]) logUnhealthy(ctx context.Context, index int, err error) {
+func (cm *CacheManager[T]) states() []storeState {
+	result := make([]storeState, len(cm.stores))
+
+	for i, status := range cm.Status() {
+		result[i].staleKeys = int64(cm.stores[i].staleKeys())
+
+		if status.Healthy {
+			result[i].healthy = 1
+		}
+
+		if status.Active {
+			result[i].active = 1
+		}
+	}
+
+	return result
+}
+
+// reportUnhealthy records that the store has become unhealthy.
+func (cm *CacheManager[T]) reportUnhealthy(ctx context.Context, index int, err error) {
+	cm.telemetry.recordHealthChange(ctx, index, statusUnhealthy)
 	cm.logger.WarnContext(
 		ctx,
 		"cache store is unhealthy",

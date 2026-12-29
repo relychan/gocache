@@ -181,6 +181,7 @@ To use custom stores, pass any list of `Cache[T]` to `cachemanager.NewCacheManag
 - **Unhealthy**: a store is skipped after `failureThreshold` consecutive failed operations, or one failed health check. If every store fails, operations return `ErrNoAvailableStore`.
 - **Recovery**: the store is used again after `successThreshold` consecutive successful health checks. Keys that were written or deleted during the outage are removed from it first, so it does not return stale values. If there are more than 10,000 such keys, the whole store is cleared.
 - **Fallback stores are cleared** after a preferred store recovers.
+- **Monitoring**: the manager records [metrics and spans of every store](#cache-manager-telemetry).
 - **Startup**: remote stores in the config always use `lazyConnect`.
 - **Timeouts**: if the context of the caller expires, there is no time left for the next store. Use an `operationTimeout` shorter than the deadline of callers.
 
@@ -203,7 +204,7 @@ Wrap any cache to record traces and metrics:
 cache, err = telemetrycache.NewTelemetryCache(cache, otel.Meter("my-service"), "myapp")
 ```
 
-The last required argument is a prefix for metric names, for example `myapp.cache.get_total`. It can be empty.
+The last required argument is a prefix for metric names, for example `myapp.rely_cache.get_total`. It can be empty.
 
 | Option               | Description                                                                                               |
 | -------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -217,11 +218,11 @@ The last required argument is a prefix for metric names, for example `myapp.cach
 
 | Metric                    | Type      | `status` values         | Description                    |
 | ------------------------- | --------- | ----------------------- | ------------------------------ |
-| `cache.get_total`         | Counter   | `hit`, `miss`, `error`  | Number of `Get` calls          |
-| `cache.get_total_time`    | Histogram | `hit`, `miss`, `error`  | Duration of `Get`, in seconds  |
-| `cache.set_total_time`    | Histogram | `success`, `error`      | Duration of `Set`, in seconds  |
-| `cache.delete_total_time` | Histogram | `success`, `error`      | Duration of `Delete`, in seconds |
-| `cache.clear_total_time`  | Histogram | `success`, `error`      | Duration of `Clear`, in seconds |
+| `rely_cache.get_total`         | Counter   | `hit`, `miss`, `error`  | Number of `Get` calls          |
+| `rely_cache.get_total_time`    | Histogram | `hit`, `miss`, `error`  | Duration of `Get`, in seconds  |
+| `rely_cache.set_total_time`    | Histogram | `success`, `error`      | Duration of `Set`, in seconds  |
+| `rely_cache.delete_total_time` | Histogram | `success`, `error`      | Duration of `Delete`, in seconds |
+| `rely_cache.clear_total_time`  | Histogram | `success`, `error`      | Duration of `Clear`, in seconds |
 
 ### Traces
 
@@ -233,6 +234,38 @@ The last required argument is a prefix for metric names, for example `myapp.cach
 | `cache.hit`         | `GetCache`      | Whether the key was found. Not set on errors                |
 | `cache.exist`       | `SetCache`, `DeleteCache` | Whether the key existed before the call. Not set on errors |
 | `cache.key`         | All but `ClearCache` | The raw key. Only with `WithKeyAttribute`              |
+
+### Cache manager telemetry
+
+The manager monitors each store by itself, so its stores do not need `NewTelemetryCache`. It uses the global OpenTelemetry providers, or the ones in the options:
+
+```go
+cache, err := cacheconfig.NewCacheManagerFromConfig(
+	ctx, config, cacheconfig.Options[User]{},
+	cachemanager.WithMeter(otel.Meter("my-service"), "myapp"),
+	cachemanager.WithTracerProvider(provider),
+)
+```
+
+Wrap the manager with `NewTelemetryCache` as well to measure whole calls, including fallbacks. Managers that share a meter need different prefixes.
+
+| Metric                            | Type      | Description                                                                              |
+| --------------------------------- | --------- | ---------------------------------------------------------------------------------------- |
+| `rely_cache.store.operation_time`      | Histogram | Duration of each attempt on a store, in seconds. Its count is the number of attempts     |
+| `rely_cache.store.health_check_time`   | Histogram | Duration of health checks, in seconds. `status` is `success` or `error`                  |
+| `rely_cache.store.health_change_total` | Counter   | Health changes. `status` is `healthy` or `unhealthy`                                     |
+| `rely_cache.store.healthy`             | Gauge     | `1` if the store is healthy, otherwise `0`                                               |
+| `rely_cache.store.active`              | Gauge     | `1` if the store is serving requests, otherwise `0`                                      |
+| `rely_cache.store.stale_keys`          | Gauge     | Keys to be removed from the store before it is used again. `10000` means the whole store |
+
+All metrics have the attributes `cache.system.name` and `cache.store.index`, the position in the list from 0. `rely_cache.store.operation_time` also has:
+
+- `cache.operation`: `get`, `set`, `delete` or `clear`.
+- `status`: `hit`, `miss`, `success`, `error`, `canceled` if the context of the caller is done, or `invalid_value` if the value can not be encoded or decoded.
+
+Useful alerts are `rely_cache.store.healthy == 0`, `rely_cache.store.active == 1` with an index greater than 0, and a rising `rely_cache.store.health_change_total`, which means that a store is flapping.
+
+Each attempt creates a `GetCacheStore`, `SetCacheStore`, `DeleteCacheStore` or `ClearCacheStore` span, so a fallback is visible as consecutive spans in one trace. Health checks create a `CheckCacheStore` span only if the health changes. Keys are never recorded.
 
 ## Development
 
