@@ -1,4 +1,4 @@
-package telemetry
+package telemetrycache
 
 import (
 	"go.opentelemetry.io/otel/attribute"

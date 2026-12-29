@@ -1,4 +1,4 @@
-module github.com/relychan/rely-cache
+module github.com/relychan/gocache
 
 go 1.27.5
 

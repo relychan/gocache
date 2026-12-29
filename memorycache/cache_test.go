@@ -1,4 +1,4 @@
-package memory
+package memorycache
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/relychan/gocache"
 	"github.com/relychan/goutils"
-	"github.com/relychan/rely-cache/gocache"
 )
 
 func newTestCache(t *testing.T, conf gocache.CacheOptions) gocache.Cache[string] {
