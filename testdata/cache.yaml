@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../jsonschema/gocache.schema.json
+type: valkey
+addresses:
+  value: ["localhost:6379"]
+  env: CACHE_ADDRESSES
+password:
+  env: CACHE_PASSWORD
+db: 1
+tls:
+  insecureSkipVerify:
+    value: false
+keyPrefix: users
+ttl: 1d12h
+operationTimeout: 200ms
+pipelineMultiplex: 2

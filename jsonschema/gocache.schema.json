@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "CacheConfig": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MemoryCacheConfig"
+        },
+        {
+          "$ref": "#/$defs/RedisCacheConfig"
+        },
+        {
+          "$ref": "#/$defs/ValkeyCacheConfig"
+        }
+      ],
+      "description": "Configuration of a cache store. The type field decides which store is used"
+    },
+    "CacheHealthCheckConfig": {
+      "properties": {
+        "interval": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Interval between health checks of each store. Defaults to 5 seconds.",
+          "default": "5s"
+        },
+        "timeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout of each health check. Defaults to 1 second.",
+          "default": "1s"
+        },
+        "failureThreshold": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of consecutive failed operations that make a store unhealthy. Defaults to 3. A failed health check makes the store unhealthy immediately.",
+          "default": 3
+        },
+        "successThreshold": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of consecutive successful health checks that make a store healthy again. Defaults to 2.",
+          "default": 2
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CacheHealthCheckConfig represents configurations to decide whether a store is healthy."
+    },
+    "CacheManagerConfig": {
+      "properties": {
+        "stores": {
+          "items": {
+            "$ref": "#/$defs/CacheConfig"
+          },
+          "type": "array",
+          "minItems": 1,
+          "description": "Stores in the order of preference. Remote stores always connect lazily, so the manager can start while some of them are unavailable."
+        },
+        "healthCheck": {
+          "$ref": "#/$defs/CacheHealthCheckConfig",
+          "description": "Configurations of health checks."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "stores"
+      ],
+      "description": "CacheManagerConfig represents configurations of the cache manager."
+    },
+    "CacheOptions": {
+      "properties": {
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum number of items in the cache. Defaults to 10,000 if it is zero or negative.",
+          "default": 10000
+        },
+        "ttl": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Time-to-live of cache items, counted from the last write. Items do not expire if it is zero or negative."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CacheOptions implements common options of the cache store."
+    },
+    "CacheSentinelConfig": {
+      "properties": {
+        "masterName": {
+          "type": "string",
+          "description": "Name of the primary server that is monitored by sentinels."
+        },
+        "username": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Username to authenticate with sentinels."
+        },
+        "password": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Password to authenticate with sentinels."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "masterName"
+      ],
+      "description": "CacheSentinelConfig represents configurations to discover the primary server through sentinels."
+    },
+    "CacheTLSConfig": {
+      "properties": {
+        "caFile": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Path to the CA certificate that verifies the server. System certificates are used if no CA is configured."
+        },
+        "caPem": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Alternative to caFile. The PEM content is encoded in base64."
+        },
+        "certFile": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Path to the client certificate for mutual TLS."
+        },
+        "certPem": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Alternative to certFile. The PEM content is encoded in base64."
+        },
+        "keyFile": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Path to the key of the client certificate."
+        },
+        "keyPem": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Alternative to keyFile. The PEM content is encoded in base64."
+        },
+        "serverName": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Server name to verify the server certificate. Defaults to the host of the address."
+        },
+        "insecureSkipVerify": {
+          "$ref": "#/$defs/EnvBool",
+          "description": "Skip verifying the server certificate. It is insecure and should be used for testing only."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CacheTLSConfig represents TLS configurations of the client."
+    },
+    "EnvBool": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ],
+          "title": "value"
+        },
+        {
+          "required": [
+            "env"
+          ],
+          "title": "env"
+        }
+      ],
+      "properties": {
+        "value": {
+          "type": "boolean",
+          "description": "Literal value. It is the default value if the environment variable is not set"
+        },
+        "env": {
+          "type": "string",
+          "description": "Name of the environment variable"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a literal value or a reference to an environment variable"
+    },
+    "EnvString": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ],
+          "title": "value"
+        },
+        {
+          "required": [
+            "env"
+          ],
+          "title": "env"
+        }
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Literal value. It is the default value if the environment variable is not set"
+        },
+        "env": {
+          "type": "string",
+          "description": "Name of the environment variable"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a literal value or a reference to an environment variable"
+    },
+    "EnvStringSlice": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ],
+          "title": "value"
+        },
+        {
+          "required": [
+            "env"
+          ],
+          "title": "env"
+        }
+      ],
+      "properties": {
+        "value": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Literal value. It is the default value if the environment variable is not set"
+        },
+        "env": {
+          "type": "string",
+          "description": "Name of the environment variable"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a literal value or a reference to an environment variable"
+    },
+    "MemoryCacheConfig": {
+      "properties": {
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum number of items in the cache. Defaults to 10,000 if it is zero or negative.",
+          "default": 10000
+        },
+        "ttl": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Time-to-live of cache items, counted from the last write. Items do not expire if it is zero or negative."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "memory"
+          ],
+          "description": "Type of the cache store"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "description": "MemoryCacheConfig represents configurations of the in-memory cache store."
+    },
+    "RedisCacheConfig": {
+      "properties": {
+        "addresses": {
+          "$ref": "#/$defs/EnvStringSlice",
+          "description": "Addresses in the host:port format. Use one address for a standalone server, the seed nodes of a cluster, or the sentinel nodes if sentinel is configured. More than one address without sentinel enables the cluster mode."
+        },
+        "username": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Username to authenticate with the server."
+        },
+        "password": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Password to authenticate with the server."
+        },
+        "db": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index of the database to be selected after connecting.",
+          "default": 0
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Name of the client connection that is displayed on the server."
+        },
+        "cluster": {
+          "type": "boolean",
+          "description": "Enable the cluster mode even if there is only one address, such as a configuration endpoint."
+        },
+        "sentinel": {
+          "$ref": "#/$defs/CacheSentinelConfig",
+          "description": "Discover the primary server through sentinels."
+        },
+        "tls": {
+          "$ref": "#/$defs/CacheTLSConfig",
+          "description": "TLS configurations. TLS is enabled if this field is present, even if it is an empty object."
+        },
+        "keyPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Prefix of all keys, separated from the key by a colon. Clear removes every key with this prefix, so it must be unique for each cache that shares the same database."
+        },
+        "ttl": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Time-to-live of cache items, counted from the last write. Items do not expire if it is zero or negative."
+        },
+        "dialTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for establishing new connections. Defaults to 5 seconds.",
+          "default": "5s"
+        },
+        "operationTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for each Get, Set and Delete call, including retries. Defaults to 1 second.",
+          "default": "1s"
+        },
+        "lazyConnect": {
+          "type": "boolean",
+          "description": "Start even if the server is unreachable, and connect when it is available. Invalid configs still fail."
+        },
+        "readTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for reading a command reply."
+        },
+        "writeTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for writing a command."
+        },
+        "maxRetries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum number of retries before giving up."
+        },
+        "poolSize": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Base number of connections in the pool."
+        },
+        "poolTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "How long to wait for a connection if all connections are busy."
+        },
+        "minIdleConns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minimum number of idle connections."
+        },
+        "maxIdleConns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum number of idle connections."
+        },
+        "maxActiveConns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum number of connections allocated by the pool at a given time."
+        },
+        "connMaxIdleTime": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Close connections that are idle for longer than this duration."
+        },
+        "connMaxLifetime": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Close connections that are older than this duration."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "redis"
+          ],
+          "description": "Type of the cache store"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "addresses",
+        "keyPrefix"
+      ],
+      "description": "RedisCacheConfig represents configurations of the Redis cache store."
+    },
+    "ValkeyCacheConfig": {
+      "properties": {
+        "addresses": {
+          "$ref": "#/$defs/EnvStringSlice",
+          "description": "Addresses in the host:port format. Use one address for a standalone server, the seed nodes of a cluster, or the sentinel nodes if sentinel is configured. More than one address without sentinel enables the cluster mode."
+        },
+        "username": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Username to authenticate with the server."
+        },
+        "password": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Password to authenticate with the server."
+        },
+        "db": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index of the database to be selected after connecting.",
+          "default": 0
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Name of the client connection that is displayed on the server."
+        },
+        "cluster": {
+          "type": "boolean",
+          "description": "Enable the cluster mode even if there is only one address, such as a configuration endpoint."
+        },
+        "sentinel": {
+          "$ref": "#/$defs/CacheSentinelConfig",
+          "description": "Discover the primary server through sentinels."
+        },
+        "tls": {
+          "$ref": "#/$defs/CacheTLSConfig",
+          "description": "TLS configurations. TLS is enabled if this field is present, even if it is an empty object."
+        },
+        "keyPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Prefix of all keys, separated from the key by a colon. Clear removes every key with this prefix, so it must be unique for each cache that shares the same database."
+        },
+        "ttl": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Time-to-live of cache items, counted from the last write. Items do not expire if it is zero or negative."
+        },
+        "dialTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for establishing new connections. Defaults to 5 seconds.",
+          "default": "5s"
+        },
+        "operationTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for each Get, Set and Delete call, including retries. Defaults to 1 second.",
+          "default": "1s"
+        },
+        "lazyConnect": {
+          "type": "boolean",
+          "description": "Start even if the server is unreachable, and connect when it is available. Invalid configs still fail."
+        },
+        "connWriteTimeout": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Timeout for writing commands and waiting for replies on each connection."
+        },
+        "connLifetime": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$",
+          "description": "Close connections that are older than this duration."
+        },
+        "pipelineMultiplex": {
+          "type": "integer",
+          "maximum": 8,
+          "minimum": 0,
+          "description": "Number of shared connections to each node, as a power of two. For example, 3 means 8 connections."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "valkey"
+          ],
+          "description": "Type of the cache store"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "addresses",
+        "keyPrefix"
+      ],
+      "description": "ValkeyCacheConfig represents configurations of the Valkey cache store.  Unlike Redis, Valkey 9 supports numbered databases in the cluster mode. The cluster-databases option of the server must be greater than the configured database."
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/CacheConfig"
+    },
+    {
+      "$ref": "#/$defs/CacheManagerConfig"
+    }
+  ],
+  "title": "gocache",
+  "description": "Configuration of either a cache store or a cache manager"
+}

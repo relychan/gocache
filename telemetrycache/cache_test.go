@@ -181,7 +181,7 @@ func TestTelemetryCache_Operations(t *testing.T) {
 			}
 
 			for _, name := range tc.metrics {
-				if status := statuses["app.cache."+name]; status != tc.status {
+				if status := statuses["app.rely_cache."+name]; status != tc.status {
 					t.Errorf("%s: got status %q, want %q", name, status, tc.status)
 				}
 			}
@@ -210,13 +210,28 @@ func TestTelemetryCache_WithKeyAttribute(t *testing.T) {
 	}
 
 	// An empty prefix must not leave a leading dot in metric names.
-	if status := f.statuses(t)["cache.get_total"]; status != "hit" {
-		t.Errorf("cache.get_total: got status %q, want hit", status)
+	if status := f.statuses(t)["rely_cache.get_total"]; status != "hit" {
+		t.Errorf("rely_cache.get_total: got status %q, want hit", status)
 	}
 }
 
 func TestTelemetryCache_Type(t *testing.T) {
 	if got := newFixture(t, &stubCache{}, "").cache.Type(); got != "stub" {
 		t.Errorf("Type(): got %q, want stub", got)
+	}
+}
+
+type checkedCache struct{ stubCache }
+
+func (*checkedCache) HealthCheck(context.Context) error { return errStore }
+
+func TestTelemetryCache_HealthCheck(t *testing.T) {
+	for want, store := range map[error]gocache.Cache[string]{nil: &stubCache{}, errStore: &checkedCache{}} {
+		err := newFixture(t, store, "").cache.(gocache.HealthChecker).HealthCheck(
+			context.Background(),
+		)
+		if !errors.Is(err, want) {
+			t.Errorf("HealthCheck(): got %v, want %v", err, want)
+		}
 	}
 }

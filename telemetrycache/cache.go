@@ -76,7 +76,10 @@ func NewTelemetryCache[T any](
 	}, nil
 }
 
-var _ gocache.Cache[[]byte] = (*TelemetryCache[[]byte])(nil)
+var (
+	_ gocache.Cache[[]byte] = (*TelemetryCache[[]byte])(nil)
+	_ gocache.HealthChecker = (*TelemetryCache[[]byte])(nil)
+)
 
 // Type returns the type name of the cache store.
 func (c *TelemetryCache[T]) Type() gocache.CacheType {
@@ -224,6 +227,15 @@ func (c *TelemetryCache[T]) Clear(ctx context.Context) error {
 		execTime,
 		metric.WithAttributes(cacheStatusSuccessAttribute),
 	)
+
+	return nil
+}
+
+// HealthCheck checks the underlying cache store. Stores that do not support health checks are always healthy.
+func (c *TelemetryCache[T]) HealthCheck(ctx context.Context) error {
+	if checker, ok := c.cache.(gocache.HealthChecker); ok {
+		return checker.HealthCheck(ctx)
+	}
 
 	return nil
 }

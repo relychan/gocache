@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../jsonschema/gocache.schema.json
+stores:
+  - type: redis
+    addresses:
+      value: ["localhost:26379"]
+    sentinel:
+      masterName: primary
+    keyPrefix: users
+    ttl: 5m
+    poolSize: 10
+  - type: memory
+    capacity: 1000
+    ttl: 1m
+healthCheck:
+  interval: 10s
+  failureThreshold: 5

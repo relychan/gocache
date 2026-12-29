@@ -14,6 +14,9 @@ import (
 // ErrCacheMiss represents the cache miss error.
 var ErrCacheMiss = errors.New("cache_miss")
 
+// ErrInvalidValue occurs when a value can not be encoded or decoded. The store itself is working.
+var ErrInvalidValue = errors.New("invalid cache value")
+
 // CacheType represents the type enum of the cache store.
 type CacheType string
 
@@ -37,13 +40,27 @@ type Cache[T any] interface {
 	Close(ctx context.Context)
 }
 
+// HealthChecker is an optional interface of cache stores that depend on an external service.
+type HealthChecker interface {
+	// HealthCheck returns an error if the store is not able to serve requests.
+	HealthCheck(ctx context.Context) error
+}
+
+// CacheConfig abstracts the configuration of a cache store.
+type CacheConfig interface {
+	// Type returns the type of the cache store.
+	Type() CacheType
+	// Validate checks if the config is valid.
+	Validate() error
+}
+
 // CacheOptions implements common options of the cache store.
 type CacheOptions struct {
 	// Maximum number of items in the cache. Defaults to 10,000 if it is zero or negative.
-	Capacity int `json:"capacity" jsonschema:"minimum=0,default=10000" yaml:"capacity"`
+	Capacity int `json:"capacity,omitempty" jsonschema:"minimum=0,default=10000" yaml:"capacity,omitempty"`
 	// Time-to-live of cache items, counted from the last write.
 	// Items do not expire if it is zero or negative.
-	TTL goutils.Duration `json:"ttl" yaml:"ttl"`
+	TTL goutils.Duration `json:"ttl,omitempty" yaml:"ttl,omitempty"`
 }
 
 // GetCapacity returns the capacity. Defaults to 10,000.
