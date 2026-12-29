@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -28,6 +30,7 @@ type fakeStore struct {
 	calls   int
 	clears  int
 	closed  int
+	ttl     time.Duration // of the last Set call
 }
 
 func newFake(name gocache.CacheType) *fakeStore {
@@ -75,7 +78,12 @@ func (f *fakeStore) Get(ctx context.Context, key string) (string, error) {
 	return "", gocache.ErrCacheMiss
 }
 
-func (f *fakeStore) Set(ctx context.Context, key string, value string) (bool, error) {
+func (f *fakeStore) Set(
+	ctx context.Context,
+	key string,
+	value string,
+	opts ...gocache.SetOption,
+) (bool, error) {
 	if err := f.begin(ctx); err != nil {
 		return false, err
 	}
@@ -85,17 +93,29 @@ func (f *fakeStore) Set(ctx context.Context, key string, value string) (bool, er
 
 	_, ok := f.values[key]
 	f.values[key] = value
+	f.ttl = gocache.NewSetOptions(0, opts...).TTL
 
 	return !ok, nil
 }
 
-func (f *fakeStore) Delete(ctx context.Context, key string) (bool, error) {
+func (f *fakeStore) Delete(
+	ctx context.Context,
+	key string,
+	opts ...gocache.DeleteOption,
+) (bool, error) {
 	if err := f.begin(ctx); err != nil {
 		return false, err
 	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if gocache.NewDeleteOptions(opts...).Prefix {
+		before := len(f.values)
+		maps.DeleteFunc(f.values, func(k, _ string) bool { return strings.HasPrefix(k, key) })
+
+		return len(f.values) < before, nil
+	}
 
 	_, ok := f.values[key]
 	delete(f.values, key)
@@ -503,4 +523,73 @@ func TestNewCacheManager_NoStore(t *testing.T) {
 	) {
 		t.Errorf("got %v, want ErrStoreRequired", err)
 	}
+}
+
+func TestCacheManager_SetTTL(t *testing.T) {
+	run(t, func(t *testing.T, f fixture) {
+		f.primary.setDown(errDown)
+
+		if _, err := f.Set(t.Context(), "a", "1", gocache.WithTTL(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+
+		if f.backup.ttl != time.Minute {
+			t.Errorf("ttl: got %s, want 1m", f.backup.ttl)
+		}
+	})
+}
+
+func (f fixture) deletePrefix(t *testing.T, prefix string, want bool) {
+	t.Helper()
+
+	got, err := f.Delete(t.Context(), prefix, gocache.WithPrefix())
+	if err != nil || got != want {
+		t.Fatalf("Delete(%q): got (%t, %v), want (%t, nil)", prefix, got, err, want)
+	}
+}
+
+func TestCacheManager_DeletePrefix(t *testing.T) {
+	run(t, func(t *testing.T, f fixture) {
+		f.set(t, "a:1", "1")
+		f.set(t, "b:1", "1")
+
+		// Left by a recent failover.
+		f.backup.values["a:2"] = "1"
+
+		f.deletePrefix(t, "a:", true)
+		f.deletePrefix(t, "a:", false)
+		f.want(t, "a:1", "")
+		f.want(t, "b:1", "1")
+
+		if f.backup.has("a:2") {
+			t.Error("the prefix must be deleted from fallback stores")
+		}
+	})
+}
+
+// The manager does not know which keys the store missed, so the store is cleared before it is used again.
+func TestCacheManager_DeletePrefixDuringOutage(t *testing.T) {
+	run(t, func(t *testing.T, f fixture) {
+		f.set(t, "a:1", "1")
+
+		f.primary.setDown(errDown)
+		f.deletePrefix(t, "a:", false)
+		f.wantActive(t, "backup")
+
+		f.primary.setDown(nil)
+		pass(20 * time.Second)
+		f.wantActive(t, "primary")
+		f.want(t, "a:1", "")
+	})
+}
+
+func TestCacheManager_DeletePrefixWithoutStore(t *testing.T) {
+	run(t, func(t *testing.T, f fixture) {
+		f.primary.setDown(errDown)
+		f.backup.setDown(errDown)
+
+		if _, err := f.Delete(t.Context(), "a:", gocache.WithPrefix()); !errors.Is(err, ErrNoAvailableStore) {
+			t.Errorf("got %v, want ErrNoAvailableStore", err)
+		}
+	})
 }

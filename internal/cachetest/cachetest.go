@@ -37,7 +37,9 @@ func (s Suite) Run(t *testing.T) {
 	t.Run("operations", s.testOperations)
 	t.Run("codecs", s.testCodecs)
 	t.Run("clear", s.testClear)
+	t.Run("delete prefix", s.testDeletePrefix)
 	t.Run("ttl", s.testTTL)
+	t.Run("ttl option", s.testTTLOption)
 	t.Run("concurrent", s.testConcurrent)
 	t.Run("canceled", s.testCanceled)
 	t.Run("close", s.testClose)
@@ -169,6 +171,57 @@ func (s Suite) testTTL(t *testing.T) {
 
 	// The key expired, so it is new again.
 	assertResult(t, "Set expired key", true)(cache.Set(ctx, "rewritten", "3"))
+}
+
+func (s Suite) testTTLOption(t *testing.T) {
+	ctx := context.Background()
+	cache := s.NewString(t, "ttl-option", goutils.Duration(TTL))
+	persistent := s.NewString(t, "persistent-option", 0)
+
+	_, _ = cache.Set(ctx, "long", "1", gocache.WithTTL(10*TTL))
+	_, _ = cache.Set(ctx, "forever", "1", gocache.WithTTL(0))
+	_, _ = persistent.Set(ctx, "a", "1", gocache.WithTTL(TTL))
+	// Shorter than the precision of the server.
+	assertResult(
+		t,
+		"Set tiny TTL",
+		true,
+	)(
+		cache.Set(ctx, "tiny", "1", gocache.WithTTL(time.Microsecond)),
+	)
+
+	assertHit(t, persistent, "a", "1")
+
+	s.Advance(TTL * 12 / 10)
+	assertMiss(t, cache, "tiny")
+	assertMiss(t, persistent, "a")
+	assertHit(t, cache, "long", "1")
+	assertHit(t, cache, "forever", "1")
+}
+
+func (s Suite) testDeletePrefix(t *testing.T) {
+	ctx := context.Background()
+	cache := s.NewString(t, "delete-prefix", 0)
+	other := s.NewString(t, "delete-prefix2", 0)
+
+	// The special characters must not be treated as a pattern.
+	for _, key := range []string{"a*:1", "a*:2", "a*", "ab:1", "b:a*:1"} {
+		assertResult(t, "Set", true)(cache.Set(ctx, key, "1"))
+	}
+
+	assertResult(t, "Set other", true)(other.Set(ctx, "a*:1", "1"))
+
+	assertResult(t, "Delete prefix", true)(cache.Delete(ctx, "a*:", gocache.WithPrefix()))
+	assertResult(t, "Delete absent prefix", false)(cache.Delete(ctx, "a*:", gocache.WithPrefix()))
+
+	assertMiss(t, cache, "a*:1")
+	assertMiss(t, cache, "a*:2")
+
+	for _, key := range []string{"a*", "ab:1", "b:a*:1"} {
+		assertHit(t, cache, key, "1")
+	}
+
+	assertHit(t, other, "a*:1", "1")
 }
 
 func (s Suite) testConcurrent(t *testing.T) {

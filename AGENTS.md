@@ -14,6 +14,7 @@ Guidance for AI coding agents working in this repository.
 ```
 gocache/
 ├── cache.go              # Cache[T] and CacheConfig interfaces, ErrCacheMiss, CacheType, CacheOptions
+├── options.go            # SetOption (WithTTL) and DeleteOption (WithPrefix), resolved by stores
 ├── memorycache/          # MemoryCache[T]: otter-backed store, slog adapter for otter
 ├── remotecache/          # Shared by remote stores: ServerConfig, CacheTLSConfig, Codec[T], Keyspace
 ├── rediscache/           # RedisCache[T]: go-redis store
@@ -58,7 +59,8 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
 
 - **Misses are errors.** `Get` returns `ErrCacheMiss` when the key is absent or expired. Callers and `TelemetryCache` detect it with `errors.Is`, so new stores must return it, wrapped or not, and must not return `nil` with a zero value.
 - **The `bool` from `Set`**: `true` means the key was newly inserted, `false` means an existing value was replaced. The `bool` from `Delete` means the key was present.
-- **TTL runs from the last write.** `MemoryCache` uses `otter.ExpiryWriting`: overwriting a key restarts its TTL, reading it does not. A TTL of 0 or less disables expiry.
+- **TTL runs from the last write.** `MemoryCache` uses `otter.ExpiryWritingFunc`: overwriting a key restarts its TTL, reading it does not. A TTL of 0 or less disables expiry. `WithTTL` overrides the TTL of the store for one `Set` only; `MemoryCache` keeps it next to the value so both are written atomically.
+- **`Delete` with `WithPrefix`** scans keys like `Clear`. In remote stores, escape glob characters with `Keyspace.PrefixPattern`. `CacheManager` applies it to every store, and marks all keys stale in stores that miss it, because the journal records single keys only.
 - **Capacity** counts entries, not bytes. 0 or less falls back to 10,000.
 - **Values are not copied.** For reference types such as `[]byte`, the caller and the cache share memory; do not mutate a value after `Set` or `Get`.
 - `NewMemoryCache` falls back to `slog.Default()` when the logger is nil. `MemoryCache.Close` stops otter's cleanup goroutine, discards all entries and may be called more than once.
@@ -67,7 +69,7 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
   - `Clear` scans and unlinks keys under `keyPrefix` on every node. Never replace it with `FLUSHDB`; the database may be shared.
   - Keys are stored as `<keyPrefix>:<key>`. `[]byte` and `string` values are stored as they are, other types in JSON. Changing either format invalidates existing data.
   - `Close` closes connections only; values remain in the server.
-  - `operationTimeout` bounds `Get`, `Set` and `Delete`. It is required: valkey-go retries reads until the context is done.
+  - `operationTimeout` bounds `Get`, `Set` and `Delete` of a single key. It is required: valkey-go retries reads until the context is done.
   - go-redis refreshes the cluster topology only after it gives up dialing, which takes longer than a short `operationTimeout`. `RedisCache.handleError` must refresh it on connection errors, otherwise the store never finds the new primary after a failover.
   - valkey-go can not create a client without a reachable server, so `valkeycache/connector.go` creates it on demand.
   - Wrap codec errors with `gocache.ErrInvalidValue`; `CacheManager` must not treat them as store failures.

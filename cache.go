@@ -31,9 +31,11 @@ type Cache[T any] interface {
 	Get(ctx context.Context, key string) (T, error)
 	// Set adds or replaces the cache value by key and restarts its time-to-live.
 	// It returns true if the key was newly added, or false if an existing value was replaced.
-	Set(ctx context.Context, key string, value T) (bool, error)
+	// Use WithTTL to override the default time-to-live of the store.
+	Set(ctx context.Context, key string, value T, opts ...SetOption) (bool, error)
 	// Delete removes the cache value by key. It returns true if the key was present.
-	Delete(ctx context.Context, key string) (bool, error)
+	// Use WithPrefix to remove all keys with a prefix. It returns true if any of them was present.
+	Delete(ctx context.Context, key string, opts ...DeleteOption) (bool, error)
 	// Clear invalidates all cache values.
 	Clear(ctx context.Context) error
 	// Close stops background work and releases resources. The cache should not be used afterwards.

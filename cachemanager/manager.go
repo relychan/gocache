@@ -170,68 +170,54 @@ func (cm *CacheManager[T]) Get(ctx context.Context, key string) (T, error) {
 
 // Set adds or replaces the cache value by key in the first available store.
 // It returns true if the key was newly added to that store.
-func (cm *CacheManager[T]) Set(ctx context.Context, key string, value T) (bool, error) {
+func (cm *CacheManager[T]) Set(
+	ctx context.Context,
+	key string,
+	value T,
+	opts ...gocache.SetOption,
+) (bool, error) {
 	return cm.write(
 		ctx,
 		key,
 		operationSet,
 		func(ctx context.Context, cache gocache.Cache[T]) (bool, error) {
-			return cache.Set(ctx, key, value)
+			return cache.Set(ctx, key, value, opts...)
 		},
 	)
 }
 
 // Delete the cache value by key. It returns true if the key was present in the first available store.
-func (cm *CacheManager[T]) Delete(ctx context.Context, key string) (bool, error) {
-	return cm.write(
-		ctx,
-		key,
-		operationDelete,
-		func(ctx context.Context, cache gocache.Cache[T]) (bool, error) {
-			return cache.Delete(ctx, key)
-		},
-	)
+//
+// If [gocache.WithPrefix] is set, it deletes keys with the prefix from all stores, like Clear.
+// Stores that are not available are cleared before they are used again.
+func (cm *CacheManager[T]) Delete(
+	ctx context.Context,
+	key string,
+	opts ...gocache.DeleteOption,
+) (bool, error) {
+	call := func(ctx context.Context, cache gocache.Cache[T]) (bool, error) {
+		return cache.Delete(ctx, key, opts...)
+	}
+
+	if gocache.NewDeleteOptions(opts...).Prefix {
+		return cm.removeAll(ctx, operationDelete, call)
+	}
+
+	return cm.write(ctx, key, operationDelete, call)
 }
 
 // Clear all stores. Stores that are not available are cleared before they are used again.
 // It returns an error if no store can be cleared immediately.
 func (cm *CacheManager[T]) Clear(ctx context.Context) error {
-	errs := []error{ErrNoAvailableStore}
-	cleared := false
+	_, err := cm.removeAll(
+		ctx,
+		operationClear,
+		func(ctx context.Context, cache gocache.Cache[T]) (bool, error) {
+			return false, cache.Clear(ctx)
+		},
+	)
 
-	for i, s := range cm.stores {
-		if !s.isHealthy() {
-			s.addAllStale()
-
-			continue
-		}
-
-		storeCtx, end := cm.telemetry.start(ctx, i, operationClear)
-		err := s.cache.Clear(storeCtx)
-
-		end(err)
-
-		if err == nil {
-			cleared = true
-
-			continue
-		}
-
-		s.addAllStale()
-		s.requestCheck()
-
-		if !cm.shouldFallback(ctx, i, err) {
-			return err
-		}
-
-		errs = append(errs, err)
-	}
-
-	if cleared {
-		return nil
-	}
-
-	return errors.Join(errs...)
+	return err
 }
 
 // Close stops health checks and closes all stores. It is safe to call more than once.
@@ -247,6 +233,53 @@ func (cm *CacheManager[T]) Close(ctx context.Context) {
 	for _, s := range cm.stores {
 		s.cache.Close(ctx)
 	}
+}
+
+// removeAll removes many keys from all stores. Stores that miss it may hold any number of stale keys,
+// so they are cleared before they are used again. It returns the result of the first store that succeeds.
+func (cm *CacheManager[T]) removeAll(
+	ctx context.Context,
+	op operation,
+	call func(context.Context, gocache.Cache[T]) (bool, error),
+) (bool, error) {
+	errs := []error{ErrNoAvailableStore}
+	succeeded, result := false, false
+
+	for i, s := range cm.stores {
+		if !s.isHealthy() {
+			s.addAllStale()
+
+			continue
+		}
+
+		storeCtx, end := cm.telemetry.start(ctx, i, op)
+		present, err := call(storeCtx, s.cache)
+
+		end(err)
+
+		if err == nil {
+			if !succeeded {
+				succeeded, result = true, present
+			}
+
+			continue
+		}
+
+		s.addAllStale()
+		s.requestCheck()
+
+		if !cm.shouldFallback(ctx, i, err) {
+			return false, err
+		}
+
+		errs = append(errs, err)
+	}
+
+	if succeeded {
+		return result, nil
+	}
+
+	return false, errors.Join(errs...)
 }
 
 func (cm *CacheManager[T]) write(
