@@ -37,6 +37,14 @@ type Cache[T any] interface {
 	Close(ctx context.Context)
 }
 
+// CacheConfig abstracts the configuration of a cache store.
+type CacheConfig interface {
+	// Type returns the type of the cache store.
+	Type() CacheType
+	// Validate checks if the config is valid.
+	Validate() error
+}
+
 // CacheOptions implements common options of the cache store.
 type CacheOptions struct {
 	// Maximum number of items in the cache. Defaults to 10,000 if it is zero or negative.

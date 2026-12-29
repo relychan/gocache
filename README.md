@@ -1,17 +1,21 @@
-# rely-cache
+# gocache
 
-rely-cache provides a generic cache interface for Go, with an in-memory store and an OpenTelemetry wrapper.
+gocache provides a generic cache interface for Go, with in-memory, Redis and Valkey stores and an OpenTelemetry wrapper.
 
 | Package             | Description                                                                             |
 | ------------------- | --------------------------------------------------------------------------------------- |
 | `gocache`           | The `Cache[T]` interface, common options and `ErrCacheMiss`                             |
-| `gocache/memory`    | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
-| `gocache/telemetry` | Wrapper that adds traces and metrics to any `Cache[T]`                                  |
+| `memorycache`       | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
+| `rediscache`        | Redis store backed by [go-redis](https://github.com/redis/go-redis)                     |
+| `valkeycache`       | Valkey store backed by [valkey-go](https://github.com/valkey-io/valkey-go)              |
+| `cacheconfig`       | Creates any store from a JSON or YAML config                                            |
+| `remotecache`       | Connection options and value codecs shared by the Redis and Valkey stores               |
+| `telemetrycache`    | Wrapper that adds traces and metrics to any `Cache[T]`                                  |
 
 ## Installation
 
 ```bash
-go get github.com/relychan/rely-cache
+go get github.com/relychan/gocache
 ```
 
 ## Usage
@@ -27,15 +31,15 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/memorycache"
 	"github.com/relychan/goutils"
-	"github.com/relychan/rely-cache/gocache"
-	"github.com/relychan/rely-cache/gocache/memory"
 )
 
 func main() {
 	ctx := context.Background()
 
-	cache, err := memory.NewMemoryCache[string](gocache.CacheOptions{
+	cache, err := memorycache.NewMemoryCache[string](gocache.CacheOptions{
 		Capacity: 1000,
 		TTL:      goutils.Duration(5 * time.Minute),
 	}, slog.Default())
@@ -66,9 +70,9 @@ func main() {
 - `Get` returns `ErrCacheMiss` if the key is absent or expired.
 - `Set` returns `true` if the key is new and `false` if it replaced an existing value.
 - `Delete` returns `true` if the key was present.
-- Values are not copied. If `T` is a slice, map or pointer, do not modify a value after `Set` or `Get`.
+- Values in the memory store are not copied. If `T` is a slice, map or pointer, do not modify a value after `Set` or `Get`.
 
-### Options
+### Memory options
 
 `CacheOptions` can be loaded from JSON or YAML.
 
@@ -77,12 +81,73 @@ func main() {
 | `capacity` | `10000`      | Maximum number of entries                                                                     |
 | `ttl`      | No expiry    | Time-to-live, such as `5m` or `1h`. `Set` restarts it, including on overwrite; `Get` does not |
 
+## Redis and Valkey
+
+Use `rediscache` for Redis 6.2 or later and `valkeycache` for Valkey. They are separate stores because the servers have diverged and go-redis officially supports Redis only.
+
+`cacheconfig.CacheConfig` decodes the config of any store from JSON or YAML. The `type` field is `memory`, `redis` or `valkey`.
+
+```yaml
+type: valkey
+addresses:
+  value: ["localhost:6379"]
+password:
+  env: CACHE_PASSWORD
+keyPrefix: users
+ttl: 5m
+tls:
+  caFile:
+    value: /etc/certs/ca.pem
+```
+
+```go
+var config cacheconfig.CacheConfig
+if err := yaml.Unmarshal(data, &config); err != nil { // github.com/pb33f/go-yaml
+	log.Fatal(err)
+}
+
+cache, err := cacheconfig.NewCacheFromConfig(ctx, config, cacheconfig.Options[User]{})
+```
+
+To avoid importing every client, create a single store with `rediscache.NewRedisCache` or `valkeycache.NewValkeyCache`.
+
+- The constructor returns an error if the server is unreachable.
+- Keys are stored as `<keyPrefix>:<key>`. `Clear` removes every key with the prefix and nothing else, so caches that share a database need different prefixes.
+- `string` and `[]byte` values are stored as they are, and other types in JSON. Set `Codec` in the options to change the encoding.
+- `Close` closes connections. Values remain in the server.
+- There is no `capacity` option. Limit memory with `maxmemory` and an eviction policy on the server.
+
+### Common options
+
+`addresses`, credentials and TLS fields accept `{value: ...}`, `{env: NAME}`, or both, where `value` is the default.
+
+| Field         | Default      | Description                                                                                          |
+| ------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
+| `addresses`   | Required     | `host:port` of the server, cluster nodes or sentinels. Multiple addresses without `sentinel` mean a cluster |
+| `keyPrefix`   | Required     | Prefix of all keys                                                                                   |
+| `ttl`         | No expiry    | Time-to-live from the last write                                                                     |
+| `username`, `password` |     | Credentials of the server                                                                            |
+| `db`          | `0`          | Database index. In the cluster mode, it requires Valkey 9 with `cluster-databases` configured        |
+| `cluster`     | `false`      | Enables the cluster mode with a single address                                                       |
+| `sentinel`    |              | `masterName`, and optional `username` and `password` of sentinels                                    |
+| `tls`         | Disabled     | Enabled if present: `caFile`, `certFile`, `keyFile`, or `caPem`, `certPem`, `keyPem` in base64; `serverName`, `insecureSkipVerify` |
+| `clientName`  |              | Connection name shown on the server                                                                  |
+| `dialTimeout` | `5s`         | Timeout for new connections                                                                          |
+
+### Redis options
+
+Defaults come from go-redis: `readTimeout`, `writeTimeout`, `maxRetries`, `poolSize`, `poolTimeout`, `minIdleConns`, `maxIdleConns`, `maxActiveConns`, `connMaxIdleTime`, `connMaxLifetime`.
+
+### Valkey options
+
+Defaults come from valkey-go, which shares a few connections instead of using a pool: `connWriteTimeout`, `connLifetime`, `pipelineMultiplex` (2^n connections per node, up to 8).
+
 ## Observability
 
 Wrap any cache to record traces and metrics:
 
 ```go
-cache, err = telemetry.NewTelemetryCache(cache, otel.Meter("my-service"), "myapp")
+cache, err = telemetrycache.NewTelemetryCache(cache, otel.Meter("my-service"), "myapp")
 ```
 
 The last required argument is a prefix for metric names, for example `myapp.cache.get_total`. It can be empty.
@@ -121,4 +186,9 @@ The last required argument is a prefix for metric names, for example `myapp.cach
 ```bash
 go test -race ./...
 golangci-lint run
+
+# Integration tests with real Redis and Valkey servers
+docker compose up -d --wait
+TEST_REMOTE_SERVERS=1 go test -race ./...
+docker compose down
 ```

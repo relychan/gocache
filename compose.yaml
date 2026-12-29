@@ -1,0 +1,22 @@
+# Servers for integration tests. See testdata/start-servers.sh for ports.
+services:
+  redis:
+    image: redis:8
+    init: true
+    entrypoint: ["sh", "/start-servers.sh", "redis", "17000"]
+    ports: ["127.0.0.1:17000-17005:17000-17005"]
+    volumes: ["./testdata/start-servers.sh:/start-servers.sh:ro"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      retries: 60
+  valkey:
+    image: valkey/valkey:9
+    init: true
+    entrypoint: ["sh", "/start-servers.sh", "valkey", "17100"]
+    ports: ["127.0.0.1:17100-17105:17100-17105"]
+    volumes: ["./testdata/start-servers.sh:/start-servers.sh:ro"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      retries: 60

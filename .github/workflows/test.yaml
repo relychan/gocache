@@ -29,5 +29,9 @@ jobs:
         uses: golangci/golangci-lint-action@v8
         with:
           version: latest
+      - name: Start Redis and Valkey
+        run: docker compose up -d --wait
       - name: Test
+        env:
+          TEST_REMOTE_SERVERS: "1"
         run: go test -v -race -timeout 3m -cover ./...
