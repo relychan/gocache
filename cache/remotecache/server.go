@@ -3,6 +3,7 @@ package remotecache
 import (
 	"crypto/tls"
 	"log/slog"
+	"time"
 
 	"github.com/hasura/goenvconf"
 )
@@ -11,6 +12,8 @@ import (
 type Credentials struct {
 	Username string
 	Password string
+	// ExpiresAt is the time when the server stops accepting the password. Zero means it is unknown or never expires.
+	ExpiresAt time.Time
 }
 
 // Server holds the evaluated values of a ServerConfig.
@@ -29,6 +32,9 @@ type StoreOptions[T any] struct {
 	Codec Codec[T]
 	// GetEnv reads environment variables that are referenced by the config. Defaults to the process environment.
 	GetEnv goenvconf.GetEnvFunc
+	// CredentialsProvider returns credentials that change over time. It is used if the config does not have a password.
+	// cacheconfig creates it from the auth config, which has a higher priority than this field.
+	CredentialsProvider CredentialsProvider
 	// Logger defaults to [slog.Default].
 	Logger *slog.Logger
 }

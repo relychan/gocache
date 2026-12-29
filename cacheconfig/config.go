@@ -9,9 +9,9 @@ import (
 
 	"github.com/pb33f/go-yaml"
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/memorycache"
-	"github.com/relychan/gocache/rediscache"
-	"github.com/relychan/gocache/valkeycache"
+	"github.com/relychan/gocache/cache/memorycache"
+	"github.com/relychan/gocache/cache/rediscache"
+	"github.com/relychan/gocache/cache/valkeycache"
 	"github.com/relychan/goutils"
 )
 

@@ -5,12 +5,13 @@ gocache provides a generic cache interface for Go, with in-memory, Redis and Val
 | Package             | Description                                                                             |
 | ------------------- | --------------------------------------------------------------------------------------- |
 | `gocache`           | The `Cache[T]` interface, common options and `ErrCacheMiss`                             |
-| `memorycache`       | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
-| `rediscache`        | Redis store backed by [go-redis](https://github.com/redis/go-redis)                     |
-| `valkeycache`       | Valkey store backed by [valkey-go](https://github.com/valkey-io/valkey-go)              |
+| `cache/memorycache` | In-memory store backed by [otter](https://github.com/maypok86/otter)                    |
+| `cache/rediscache`  | Redis store backed by [go-redis](https://github.com/redis/go-redis)                     |
+| `cache/valkeycache` | Valkey store backed by [valkey-go](https://github.com/valkey-io/valkey-go)              |
 | `cachemanager`      | Falls back to other stores while the preferred store is unavailable                     |
 | `cacheconfig`       | Creates any store from a JSON or YAML config                                            |
-| `remotecache`       | Connection options and value codecs shared by the Redis and Valkey stores               |
+| `cache/remotecache` | Connection options and value codecs shared by the Redis and Valkey stores               |
+| `cache/cloudauth`   | IAM and token authentication for managed services of AWS, Google Cloud and Azure        |
 | `telemetrycache`    | Wrapper that adds traces and metrics to any `Cache[T]`                                  |
 
 ## Installation
@@ -33,7 +34,7 @@ import (
 	"time"
 
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/memorycache"
+	"github.com/relychan/gocache/cache/memorycache"
 	"github.com/relychan/goutils"
 )
 
@@ -131,6 +132,7 @@ To avoid importing every client, create a single store with `rediscache.NewRedis
 | `keyPrefix`   | Required     | Prefix of all keys                                                                                   |
 | `ttl`         | No expiry    | Time-to-live from the last write                                                                     |
 | `username`, `password` |     | Credentials of the server                                                                            |
+| `auth`        |              | [Token authentication](#cloud-authentication) of a cloud provider, instead of `password`             |
 | `db`          | `0`          | Database index. In the cluster mode, it requires Valkey 9 with `cluster-databases` configured        |
 | `cluster`     | `false`      | Enables the cluster mode with a single address                                                       |
 | `sentinel`    |              | `masterName`, and optional `username` and `password` of sentinels                                    |
@@ -142,6 +144,61 @@ To avoid importing every client, create a single store with `rediscache.NewRedis
 | `lazyConnect` | `false`      | Logs a warning instead of failing if the server is unreachable at startup                            |
 
 After a failover in a cluster, calls for the affected keys return errors until a replica is promoted and the client finds it. This usually takes a few seconds more than the `cluster-node-timeout` of the servers. Reads always use primaries.
+
+### Cloud authentication
+
+Managed services accept either a password or short-lived tokens. For access keys, AUTH strings and passwords of RBAC users, set `username` and `password`. For tokens, set one provider in `auth`:
+
+| `auth`  | Services                                                         | `username`                                      | `tls`       | Credentials                    |
+| ------- | ---------------------------------------------------------------- | ----------------------------------------------- | ----------- | ------------------------------ |
+| `aws`   | ElastiCache (Valkey 7.2+, Redis OSS 7.0+), MemoryDB (7.0+)       | Required. The user ID must equal the user name  | Required    | Default chain of the AWS SDK   |
+| `gcp`   | Memorystore for Valkey, Memorystore for Redis Cluster            | `default`, or the email of the principal        | Recommended | Application Default Credentials |
+| `azure` | Azure Managed Redis, Azure Cache for Redis (Basic to Premium)    | Object ID of the identity, read from the token  | Required    | `DefaultAzureCredential`, or a managed identity |
+
+Memorystore for Redis (not Cluster) only documents the AUTH string, which is set in `password`.
+
+```yaml
+type: valkey
+addresses:
+  value: ["my-cache-abc123.serverless.use1.cache.amazonaws.com:6379"]
+username:
+  value: app-user
+auth:
+  aws:
+    cacheName:
+      value: my-cache
+    serverless: true
+cluster: true
+tls: {}
+keyPrefix: users
+```
+
+| Field                           | Default       | Description                                                                        |
+| ------------------------------- | ------------- | ---------------------------------------------------------------------------------- |
+| `aws.cacheName`                 | Required      | Replication group ID, serverless cache name or MemoryDB cluster name, not the endpoint |
+| `aws.service`                   | `elasticache` | `elasticache` or `memorydb`                                                        |
+| `aws.region`                    | From the environment | Region of the cache                                                         |
+| `aws.serverless`                | `false`       | Must be `true` for ElastiCache Serverless only                                     |
+| `azure.managedIdentityClientId` |               | Client ID of a user-assigned managed identity                                      |
+
+`gcp` has no options: write `gcp: {}`. In-transit encryption of Memorystore uses its own CA, so set `tls.caFile`.
+
+- The identity needs `elasticache:Connect` or `memorydb:connect` on AWS, `roles/memorystore.dbConnectionUser` or `roles/redis.dbConnectionUser` on Google Cloud, or to be added as a Redis user on Azure.
+- Tokens are renewed in the background before they expire, and open connections are authenticated again. If renewal fails, the current token is used until it expires.
+- `auth` does not support `sentinel`.
+
+`cacheconfig` creates the provider from the config. With `rediscache` or `valkeycache`, create it yourself so that cloud SDKs are compiled only if you need them:
+
+```go
+provider, err := cloudauth.NewCredentialsProvider(ctx, config.ServerConfig, nil)
+if err != nil {
+	log.Fatal(err)
+}
+
+cache, err := valkeycache.NewValkeyCache(ctx, config, remotecache.StoreOptions[User]{CredentialsProvider: provider})
+```
+
+For other sources, such as a secret manager that rotates passwords, implement `remotecache.CredentialsProvider`. It is used by stores that have neither `auth` nor `password` in the config.
 
 ### Redis options
 

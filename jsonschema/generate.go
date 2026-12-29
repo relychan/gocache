@@ -12,10 +12,10 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/cache/memorycache"
+	"github.com/relychan/gocache/cache/rediscache"
+	"github.com/relychan/gocache/cache/valkeycache"
 	"github.com/relychan/gocache/cacheconfig"
-	"github.com/relychan/gocache/memorycache"
-	"github.com/relychan/gocache/rediscache"
-	"github.com/relychan/gocache/valkeycache"
 	"github.com/relychan/goutils"
 )
 
@@ -45,7 +45,8 @@ func generate() ([]byte, error) {
 	}
 
 	for _, name := range []string{
-		"cacheconfig", "cachemanager", "memorycache", "rediscache", "remotecache", "valkeycache",
+		"cacheconfig", "cachemanager",
+		"cache/memorycache", "cache/rediscache", "cache/remotecache", "cache/valkeycache",
 	} {
 		err := reflector.AddGoComments(
 			modulePath+"jsonschema",

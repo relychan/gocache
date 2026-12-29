@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../jsonschema/gocache.schema.json
+stores:
+  - type: valkey
+    addresses:
+      env: ELASTICACHE_ADDRESSES
+    username:
+      value: app-user
+    auth:
+      aws:
+        cacheName:
+          value: my-cache
+        serverless: true
+    cluster: true
+    tls: {}
+    keyPrefix: users
+  - type: valkey
+    addresses:
+      env: MEMORYSTORE_ADDRESSES
+    auth:
+      gcp: {}
+    cluster: true
+    keyPrefix: users
+  - type: redis
+    addresses:
+      env: AZURE_REDIS_ADDRESSES
+    auth:
+      azure:
+        managedIdentityClientId:
+          env: AZURE_CLIENT_ID
+    tls: {}
+    keyPrefix: users

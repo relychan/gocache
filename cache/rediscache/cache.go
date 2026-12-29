@@ -11,7 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 )
 
 const (
@@ -53,7 +53,20 @@ func NewRedisCache[T any](
 		return nil, errDatabaseWithCluster
 	}
 
-	client := redis.NewUniversalClient(newClientOptions(conf, server))
+	credentials, err := conf.NewCredentialsCache(options.CredentialsProvider)
+	if err != nil {
+		return nil, err
+	}
+
+	clientOptions := newClientOptions(conf, server)
+	if credentials != nil {
+		clientOptions.StreamingCredentialsProvider = &credentialsStream{
+			cache:  credentials,
+			logger: options.GetLogger(),
+		}
+	}
+
+	client := redis.NewUniversalClient(clientOptions)
 
 	result := &RedisCache[T]{
 		client:  client,

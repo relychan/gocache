@@ -1,6 +1,87 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "CacheAWSAuthConfig": {
+      "properties": {
+        "service": {
+          "type": "string",
+          "enum": [
+            "elasticache",
+            "memorydb"
+          ],
+          "description": "AWS service that hosts the cache. Defaults to elasticache.",
+          "default": "elasticache"
+        },
+        "cacheName": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Replication group ID or serverless cache name of ElastiCache, or cluster name of MemoryDB. It is not the endpoint."
+        },
+        "region": {
+          "$ref": "#/$defs/EnvString",
+          "description": "AWS region of the cache. Defaults to the region of the environment or the shared config file."
+        },
+        "serverless": {
+          "type": "boolean",
+          "description": "Must be true if the cache is an ElastiCache serverless cache, and false otherwise."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "cacheName"
+      ],
+      "description": "CacheAWSAuthConfig represents configurations of AWS IAM authentication. AWS credentials are loaded from the default credential chain of the AWS SDK."
+    },
+    "CacheAuthConfig": {
+      "oneOf": [
+        {
+          "required": [
+            "aws"
+          ],
+          "title": "aws"
+        },
+        {
+          "required": [
+            "gcp"
+          ],
+          "title": "gcp"
+        },
+        {
+          "required": [
+            "azure"
+          ],
+          "title": "azure"
+        }
+      ],
+      "properties": {
+        "aws": {
+          "$ref": "#/$defs/CacheAWSAuthConfig",
+          "description": "IAM authentication of Amazon ElastiCache and MemoryDB. The username and TLS are required."
+        },
+        "gcp": {
+          "$ref": "#/$defs/CacheGCPAuthConfig",
+          "description": "IAM authentication of Google Cloud Memorystore for Valkey and Memorystore for Redis Cluster. It uses Application Default Credentials. The username defaults to \"default\"."
+        },
+        "azure": {
+          "$ref": "#/$defs/CacheAzureAuthConfig",
+          "description": "Microsoft Entra authentication of Azure Managed Redis and Azure Cache for Redis. TLS is required. The username defaults to the object ID in the token."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CacheAuthConfig represents authentication with short-lived tokens of a cloud provider, instead of a password. Exactly one provider must be configured."
+    },
+    "CacheAzureAuthConfig": {
+      "properties": {
+        "managedIdentityClientId": {
+          "$ref": "#/$defs/EnvString",
+          "description": "Client ID of a user-assigned managed identity. DefaultAzureCredential of the Azure SDK is used if it is empty."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CacheAzureAuthConfig represents configurations of Microsoft Entra authentication."
+    },
     "CacheConfig": {
       "oneOf": [
         {
@@ -14,6 +95,12 @@
         }
       ],
       "description": "Configuration of a cache store. The type field decides which store is used"
+    },
+    "CacheGCPAuthConfig": {
+      "properties": {},
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CacheGCPAuthConfig represents configurations of Google Cloud IAM authentication. It does not have any option."
     },
     "CacheHealthCheckConfig": {
       "properties": {
@@ -283,6 +370,10 @@
           "$ref": "#/$defs/EnvString",
           "description": "Password to authenticate with the server."
         },
+        "auth": {
+          "$ref": "#/$defs/CacheAuthConfig",
+          "description": "Authenticate with short-lived tokens of a cloud provider instead of a password."
+        },
         "db": {
           "type": "integer",
           "minimum": 0,
@@ -419,6 +510,10 @@
         "password": {
           "$ref": "#/$defs/EnvString",
           "description": "Password to authenticate with the server."
+        },
+        "auth": {
+          "$ref": "#/$defs/CacheAuthConfig",
+          "description": "Authenticate with short-lived tokens of a cloud provider instead of a password."
         },
         "db": {
           "type": "integer",

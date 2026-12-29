@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository.
 `github.com/relychan/gocache` is a small Go library that defines a generic cache interface for the RelyChan ecosystem, in-memory, Redis and Valkey implementations, and an OpenTelemetry decorator. It is a library only; there is no binary.
 
 - **Go version**: see `go.mod`
-- **Main dependencies**: `maypok86/otter/v2` (in-memory store), `redis/go-redis/v9`, `valkey-io/valkey-go`, `hasura/goenvconf` (config values from environment variables), `relychan/goutils` (`Duration` config type), `go.opentelemetry.io/otel` (library code uses the API packages only; the SDK is for tests)
+- **Main dependencies**: `maypok86/otter/v2` (in-memory store), `redis/go-redis/v9`, `valkey-io/valkey-go`, `hasura/goenvconf` (config values from environment variables), `relychan/goutils` (`Duration` config type), AWS and Azure SDKs and `golang.org/x/oauth2` (`cloudauth` only), `go.opentelemetry.io/otel` (library code uses the API packages only; the SDK is for tests)
 
 ## Repository Structure
 
@@ -15,10 +15,12 @@ Guidance for AI coding agents working in this repository.
 gocache/
 ├── cache.go              # Cache[T] and CacheConfig interfaces, ErrCacheMiss, CacheType, CacheOptions
 ├── options.go            # SetOption (WithTTL) and DeleteOption (WithPrefix), resolved by stores
-├── memorycache/          # MemoryCache[T]: otter-backed store, slog adapter for otter
-├── remotecache/          # Shared by remote stores: ServerConfig, CacheTLSConfig, Codec[T], Keyspace
-├── rediscache/           # RedisCache[T]: go-redis store
-├── valkeycache/          # ValkeyCache[T]: valkey-go store
+├── cache/                # Stores and the packages that they share. It does not contain Go files itself
+│   ├── memorycache/      # MemoryCache[T]: otter-backed store, slog adapter for otter
+│   ├── rediscache/       # RedisCache[T]: go-redis store
+│   ├── valkeycache/      # ValkeyCache[T]: valkey-go store
+│   ├── remotecache/      # Shared by remote stores: ServerConfig, CacheTLSConfig, Codec[T], Keyspace, CredentialsCache
+│   └── cloudauth/        # CredentialsProvider of AWS, Google Cloud and Azure, the only package that imports cloud SDKs
 ├── cachemanager/         # CacheManager[T]: fallback, health checks, removal of stale keys, spans and metrics of each store
 ├── cacheconfig/          # CacheConfig: decodes any store config by its type field; CacheManagerConfig; constructors from configs
 ├── telemetrycache/
@@ -29,7 +31,7 @@ gocache/
 └── testdata/             # Start script of the integration test servers in compose.yaml
 ```
 
-`gocache` must not import its subpackages. `memorycache`, `remotecache`, `cachemanager` and `telemetrycache` depend only on `gocache`. `rediscache` and `valkeycache` may also use `remotecache`, but not each other. Only `cacheconfig` imports all stores.
+`gocache` must not import its subpackages. `memorycache`, `remotecache`, `cachemanager` and `telemetrycache` depend only on `gocache`. `rediscache` and `valkeycache` may also use `remotecache`, but not each other. `cloudauth` depends on `remotecache`, and stores must not import it, so that they do not pull in cloud SDKs. Only `cacheconfig` imports all stores and `cloudauth`.
 
 ## Common Commands
 
@@ -71,8 +73,12 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
   - `Close` closes connections only; values remain in the server.
   - `operationTimeout` bounds `Get`, `Set` and `Delete` of a single key. It is required: valkey-go retries reads until the context is done.
   - go-redis refreshes the cluster topology only after it gives up dialing, which takes longer than a short `operationTimeout`. `RedisCache.handleError` must refresh it on connection errors, otherwise the store never finds the new primary after a failover.
-  - valkey-go can not create a client without a reachable server, so `valkeycache/connector.go` creates it on demand.
+  - valkey-go can not create a client without a reachable server, so `cache/valkeycache/connector.go` creates it on demand.
   - Wrap codec errors with `gocache.ErrInvalidValue`; `CacheManager` must not treat them as store failures.
+- **Dynamic credentials** come from `remotecache.CredentialsProvider` through `CredentialsCache`, which both stores use.
+  - Open connections must authenticate again before `ExpiresAt`. AWS closes them after 12 hours, and Azure when the token expires. go-redis is notified by `credentialsStream`; valkey-go calls `AuthCredentialsFn` at `RefreshAfter` and closes the connection if it returns an error, so return credentials that are still valid instead of an error.
+  - Never combine a provider with sentinel, because valkey-go sends the same credentials to sentinels.
+  - ElastiCache rejects tokens with `ResourceType` for caches that are not serverless.
 - **`CacheManager`** is not a store type: it has no `CacheType` constant and `Type` returns the type of the active store. It must not return stale values after a failover. A store that misses a write records the key in its journal, and the key is skipped by reads and deleted from the store before it is healthy. Fallback stores are cleared when a preferred store is active again.
 - Stores that depend on a server implement `gocache.HealthChecker`. Decorators must forward it.
 - `TelemetryCache` uses the global tracer provider unless `WithTracerProvider` is given. Keys may be sensitive, so they are written to the `cache.key` span attribute only with `WithKeyAttribute`. Never put keys in metric attributes; that would be unbounded cardinality.
@@ -83,6 +89,6 @@ Keep `README.md` in sync when changing options, defaults, metrics or span attrib
 
 - All exported identifiers have doc comments.
 - Constructors return `(gocache.Cache[T], error)`. Each implementation has a compile-time assertion such as `var _ gocache.Cache[[]byte] = (*MemoryCache[[]byte])(nil)`.
-- To add a store, create `<name>cache/`, define a `CacheType` constant, and implement every `Cache[T]` method. Add a config type that implements `gocache.CacheConfig` and register it in `cacheconfig`. It must be safe for concurrent use.
+- To add a store, create `cache/<name>cache/`, define a `CacheType` constant, and implement every `Cache[T]` method. Add a config type that implements `gocache.CacheConfig` and register it in `cacheconfig`. It must be safe for concurrent use.
 - When the `Cache[T]` interface changes, update `TelemetryCache` too. In the decorator, always delegate to `c.cache`, never to `c`.
 - Add tests next to the code. For decorator changes, test every method through a wrapped store, including `Close`. Use `testing/synctest` for expiry tests instead of real sleeps.

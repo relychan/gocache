@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"github.com/relychan/goutils"
 )
 

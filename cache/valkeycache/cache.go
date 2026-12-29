@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/relychan/gocache"
-	"github.com/relychan/gocache/remotecache"
+	"github.com/relychan/gocache/cache/remotecache"
 	"github.com/valkey-io/valkey-go"
 )
 
@@ -50,7 +50,15 @@ func NewValkeyCache[T any](
 		return nil, err
 	}
 
+	credentials, err := conf.NewCredentialsCache(options.CredentialsProvider)
+	if err != nil {
+		return nil, err
+	}
+
 	option := newClientOption(conf, server)
+	if credentials != nil {
+		option.AuthCredentialsFn = newAuthCredentialsFn(credentials, conf.GetDialTimeout())
+	}
 
 	result := &ValkeyCache[T]{
 		connector: &connector{
