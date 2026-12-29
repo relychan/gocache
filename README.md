@@ -71,6 +71,8 @@ func main() {
 - `Get` returns `ErrCacheMiss` if the key is absent or expired.
 - `Set` returns `true` if the key is new and `false` if it replaced an existing value.
 - `Delete` returns `true` if the key was present.
+- `Set` with `gocache.WithTTL(ttl)` overrides the TTL of the store for one item. The item does not expire if it is 0 or less.
+- `Delete` with `gocache.WithPrefix()` removes every key that starts with the given key, and returns `true` if there was any. It scans the whole store, so do not use it on hot paths.
 - Values in the memory store are not copied. If `T` is a slice, map or pointer, do not modify a value after `Set` or `Get`.
 
 ### Memory options
@@ -136,7 +138,7 @@ To avoid importing every client, create a single store with `rediscache.NewRedis
 | `clientName`  |              | Connection name shown on the server                                                                  |
 | `dialTimeout` | `5s`         | Timeout for new connections                                                                          |
 
-| `operationTimeout` | `1s`    | Timeout for each `Get`, `Set` and `Delete`, including retries. `Clear` is limited by the context only |
+| `operationTimeout` | `1s`    | Timeout for each `Get`, `Set` and `Delete`, including retries. `Clear` and `Delete` with a prefix are limited by the context only |
 | `lazyConnect` | `false`      | Logs a warning instead of failing if the server is unreachable at startup                            |
 
 After a failover in a cluster, calls for the affected keys return errors until a replica is promoted and the client finds it. This usually takes a few seconds more than the `cluster-node-timeout` of the servers. Reads always use primaries.
@@ -182,6 +184,7 @@ To use custom stores, pass any list of `Cache[T]` to `cachemanager.NewCacheManag
 - **Fallback**: if an operation fails, the same call is retried on the next store. A miss is a valid result and does not reach the next store. The manager is not a multi-level cache.
 - **Unhealthy**: a store is skipped after `failureThreshold` consecutive failed operations, or one failed health check. If every store fails, operations return `ErrNoAvailableStore`.
 - **Recovery**: the store is used again after `successThreshold` consecutive successful health checks. Keys that were written or deleted during the outage are removed from it first, so it does not return stale values. If there are more than 10,000 such keys, the whole store is cleared.
+- **Deleting a prefix** applies to all stores. A store that is unavailable at that time is cleared entirely before it is used again.
 - **Fallback stores are cleared** after a preferred store recovers.
 - **Monitoring**: the manager records [metrics and spans of every store](#cache-manager-telemetry).
 - **Startup**: remote stores in the config always use `lazyConnect`.

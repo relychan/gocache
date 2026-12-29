@@ -120,7 +120,8 @@ func TestMemoryCache_NoTTL(t *testing.T) {
 
 		_, _ = cache.Set(ctx, "a", "1")
 
-		time.Sleep(1000 * time.Hour)
+		// Longer than the span of otter's timer wheel. The cleanup ticks every second, so more hours are slow.
+		time.Sleep(200 * time.Hour)
 		assertHit(t, cache, "a", "1")
 	})
 }
@@ -188,4 +189,62 @@ func TestMemoryCache_Concurrent(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+func TestMemoryCache_SetWithTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		cache := newTestCache(t, gocache.CacheOptions{TTL: goutils.Duration(10 * time.Second)})
+		defer cache.Close(ctx)
+
+		persistent := newTestCache(t, gocache.CacheOptions{})
+		defer persistent.Close(ctx)
+
+		_, _ = cache.Set(ctx, "short", "1", gocache.WithTTL(5*time.Second))
+		_, _ = cache.Set(ctx, "default", "1")
+		_, _ = cache.Set(ctx, "long", "1", gocache.WithTTL(time.Minute))
+		_, _ = cache.Set(ctx, "forever", "1", gocache.WithTTL(0))
+		_, _ = cache.Set(ctx, "reset", "1", gocache.WithTTL(time.Minute))
+		_, _ = cache.Set(ctx, "reset", "2") // back to the default
+		_, _ = persistent.Set(ctx, "a", "1", gocache.WithTTL(5*time.Second))
+
+		time.Sleep(7 * time.Second)
+		assertMiss(t, cache, "short")
+		assertMiss(t, persistent, "a")
+		assertHit(t, cache, "default", "1")
+
+		time.Sleep(7 * time.Second)
+		assertMiss(t, cache, "default")
+		assertMiss(t, cache, "reset")
+		assertHit(t, cache, "long", "1")
+
+		time.Sleep(time.Minute)
+		assertMiss(t, cache, "long")
+		assertHit(t, cache, "forever", "1")
+	})
+}
+
+func TestMemoryCache_DeletePrefix(t *testing.T) {
+	ctx := context.Background()
+	cache := newTestCache(t, gocache.CacheOptions{})
+	defer cache.Close(ctx)
+
+	for _, key := range []string{"a", "a:1", "a:2", "b:a:1"} {
+		_, _ = cache.Set(ctx, key, "1")
+	}
+
+	ok, err := cache.Delete(ctx, "a:", gocache.WithPrefix())
+	assertResult(t, "Delete prefix", ok, err, true)
+
+	ok, err = cache.Delete(ctx, "a:", gocache.WithPrefix())
+	assertResult(t, "Delete absent prefix", ok, err, false)
+
+	assertMiss(t, cache, "a:1")
+	assertMiss(t, cache, "a:2")
+	assertHit(t, cache, "a", "1")
+	assertHit(t, cache, "b:a:1", "1")
+
+	ok, err = cache.Delete(ctx, "", gocache.WithPrefix())
+	assertResult(t, "Delete all", ok, err, true)
+	assertMiss(t, cache, "a")
 }

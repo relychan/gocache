@@ -29,7 +29,7 @@ type ValkeyCache[T any] struct {
 	codec     remotecache.Codec[T]
 	keys      remotecache.Keyspace
 	ttl       time.Duration
-	// timeout of each Get, Set and Delete call.
+	// timeout of each Get and Set call, and each Delete call of a single key.
 	timeout time.Duration
 }
 
@@ -124,7 +124,12 @@ func (vc *ValkeyCache[T]) Get(ctx context.Context, key string) (T, error) {
 
 // Set adds or replaces the cache value by key and restarts its time-to-live.
 // It returns true if the key was newly added.
-func (vc *ValkeyCache[T]) Set(ctx context.Context, key string, value T) (bool, error) {
+func (vc *ValkeyCache[T]) Set(
+	ctx context.Context,
+	key string,
+	value T,
+	opts ...gocache.SetOption,
+) (bool, error) {
 	data, err := vc.codec.Encode(value)
 	if err != nil {
 		return false, fmt.Errorf("%w: failed to encode: %w", gocache.ErrInvalidValue, err)
@@ -143,8 +148,10 @@ func (vc *ValkeyCache[T]) Set(ctx context.Context, key string, value T) (bool, e
 
 	var command valkey.Completed
 
-	if vc.ttl > 0 {
-		command = builder.Px(vc.ttl).Build()
+	ttl := gocache.NewSetOptions(vc.ttl, opts...).TTL
+	if ttl > 0 {
+		// The server rejects 0, which is the result of truncating a shorter duration to milliseconds.
+		command = builder.Px(max(ttl, time.Millisecond)).Build()
 	} else {
 		command = builder.Build()
 	}
@@ -157,8 +164,17 @@ func (vc *ValkeyCache[T]) Set(ctx context.Context, key string, value T) (bool, e
 	return false, err
 }
 
-// Delete the cache value by key.
-func (vc *ValkeyCache[T]) Delete(ctx context.Context, key string) (bool, error) {
+// Delete the cache value by key, or all keys with the prefix if [gocache.WithPrefix] is set.
+// Deleting a prefix is limited by the context only.
+func (vc *ValkeyCache[T]) Delete(
+	ctx context.Context,
+	key string,
+	opts ...gocache.DeleteOption,
+) (bool, error) {
+	if gocache.NewDeleteOptions(opts...).Prefix {
+		return vc.deletePattern(ctx, vc.keys.PrefixPattern(key))
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, vc.timeout)
 	defer cancel()
 
@@ -182,26 +198,37 @@ func (vc *ValkeyCache[T]) HealthCheck(ctx context.Context) error {
 
 // Clear removes all keys with the configured prefix. Values that are written while it is running may remain.
 func (vc *ValkeyCache[T]) Clear(ctx context.Context) error {
-	client, err := vc.connector.get(ctx)
-	if err != nil {
-		return err
-	}
+	_, err := vc.deletePattern(ctx, vc.keys.Pattern())
 
-	// Nodes include replicas of the cluster. Scanning them is redundant but harmless,
-	// because keys are always deleted through the root client which routes commands to primaries.
-	for _, node := range client.Nodes() {
-		err := vc.clearNode(ctx, client, node)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return err
 }
 
 // Close closes connections to the server. Values remain in the server. It is safe to call more than once.
 func (vc *ValkeyCache[T]) Close(_ context.Context) {
 	vc.connector.close()
+}
+
+// deletePattern removes all keys that match the pattern on every node. It returns true if any key was present.
+func (vc *ValkeyCache[T]) deletePattern(ctx context.Context, pattern string) (bool, error) {
+	client, err := vc.connector.get(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	found := false
+
+	// Nodes include replicas of the cluster. Scanning them is redundant but harmless,
+	// because keys are always deleted through the root client which routes commands to primaries.
+	for _, node := range client.Nodes() {
+		deleted, err := vc.deleteNodePattern(ctx, client, node, pattern)
+		found = found || deleted
+
+		if err != nil {
+			return found, err
+		}
+	}
+
+	return found, nil
 }
 
 func (vc *ValkeyCache[T]) ping(ctx context.Context) error {
@@ -213,20 +240,23 @@ func (vc *ValkeyCache[T]) ping(ctx context.Context) error {
 	return client.Do(ctx, client.B().Ping().Build()).Error()
 }
 
-func (vc *ValkeyCache[T]) clearNode(
+func (*ValkeyCache[T]) deleteNodePattern(
 	ctx context.Context,
 	client valkey.Client,
 	node valkey.Client,
-) error {
+	pattern string,
+) (bool, error) {
 	var cursor uint64
+
+	found := false
 
 	for {
 		entry, err := node.Do(
 			ctx,
-			node.B().Scan().Cursor(cursor).Match(vc.keys.Pattern()).Count(scanCount).Build(),
+			node.B().Scan().Cursor(cursor).Match(pattern).Count(scanCount).Build(),
 		).AsScanEntry()
 		if err != nil {
-			return err
+			return found, err
 		}
 
 		// Keys may belong to different slots, so they can not be deleted in one command.
@@ -236,14 +266,16 @@ func (vc *ValkeyCache[T]) clearNode(
 		}
 
 		for _, result := range client.DoMulti(ctx, commands...) {
-			err := result.Error()
+			count, err := result.AsInt64()
 			if err != nil {
-				return err
+				return found, err
 			}
+
+			found = found || count > 0
 		}
 
 		if entry.Cursor == 0 {
-			return nil
+			return found, nil
 		}
 
 		cursor = entry.Cursor

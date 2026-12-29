@@ -220,7 +220,12 @@ func (ks Keyspace) Key(key string) string {
 
 // Pattern returns the glob-style pattern that matches all keys in the keyspace.
 func (ks Keyspace) Pattern() string {
-	return globEscaper.Replace(ks.prefix) + "*"
+	return ks.PrefixPattern("")
+}
+
+// PrefixPattern returns the glob-style pattern that matches keys in the keyspace that start with the prefix.
+func (ks Keyspace) PrefixPattern(prefix string) string {
+	return globEscaper.Replace(ks.prefix+prefix) + "*"
 }
 
 var globEscaper = strings.NewReplacer(

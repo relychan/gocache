@@ -128,13 +128,18 @@ func (c *TelemetryCache[T]) Get(ctx context.Context, key string) (T, error) {
 }
 
 // Set adds or replaces the cache value by key. It returns true if the key was newly added.
-func (c *TelemetryCache[T]) Set(ctx context.Context, key string, value T) (bool, error) {
+func (c *TelemetryCache[T]) Set(
+	ctx context.Context,
+	key string,
+	value T,
+	opts ...gocache.SetOption,
+) (bool, error) {
 	ctx, span := c.startSpan(ctx, "SetCache", key)
 	defer span.End()
 
 	startTime := time.Now()
 
-	inserted, err := c.cache.Set(ctx, key, value)
+	inserted, err := c.cache.Set(ctx, key, value, opts...)
 	execTime := time.Since(startTime).Seconds()
 
 	if err != nil {
@@ -162,14 +167,18 @@ func (c *TelemetryCache[T]) Set(ctx context.Context, key string, value T) (bool,
 	return inserted, nil
 }
 
-// Delete the cache value by key.
-func (c *TelemetryCache[T]) Delete(ctx context.Context, key string) (bool, error) {
+// Delete the cache value by key, or all keys with the prefix if [gocache.WithPrefix] is set.
+func (c *TelemetryCache[T]) Delete(
+	ctx context.Context,
+	key string,
+	opts ...gocache.DeleteOption,
+) (bool, error) {
 	ctx, span := c.startSpan(ctx, "DeleteCache", key)
 	defer span.End()
 
 	startTime := time.Now()
 
-	present, err := c.cache.Delete(ctx, key)
+	present, err := c.cache.Delete(ctx, key, opts...)
 	execTime := time.Since(startTime).Seconds()
 
 	if err != nil {

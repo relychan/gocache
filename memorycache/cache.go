@@ -4,6 +4,9 @@ package memorycache
 import (
 	"context"
 	"log/slog"
+	"math"
+	"strings"
+	"time"
 
 	"github.com/maypok86/otter/v2"
 	"github.com/relychan/gocache"
@@ -12,9 +15,19 @@ import (
 // CacheTypeMemory represents the type of memory cache store.
 const CacheTypeMemory = "memory"
 
+// noExpiry is the duration that otter treats as never.
+const noExpiry = time.Duration(math.MaxInt64)
+
 // MemoryCache implements the cache store with memory.
 type MemoryCache[T any] struct {
-	cache *otter.Cache[string, T]
+	cache *otter.Cache[string, item[T]]
+	ttl   time.Duration
+}
+
+// item keeps the time-to-live with the value, so otter sets both of them atomically.
+type item[T any] struct {
+	value T
+	ttl   time.Duration
 }
 
 // NewMemoryCache creates a memory cache store. It logs to [slog.Default] if the logger is nil.
@@ -28,7 +41,7 @@ func NewMemoryCache[T any](
 
 	capacity := conf.GetCapacity()
 
-	opts := &otter.Options[string, T]{
+	opts := &otter.Options[string, item[T]]{
 		MaximumSize:     capacity,
 		InitialCapacity: min(100, capacity),
 		Logger: newDefaultLogger(
@@ -37,10 +50,15 @@ func NewMemoryCache[T any](
 				slog.String("provider", "memory"),
 			),
 		),
-	}
+		ExpiryCalculator: otter.ExpiryWritingFunc(
+			func(entry otter.Entry[string, item[T]]) time.Duration {
+				if entry.Value.ttl <= 0 {
+					return noExpiry
+				}
 
-	if conf.TTL > 0 {
-		opts.ExpiryCalculator = otter.ExpiryWriting[string, T](conf.GetTTL())
+				return entry.Value.ttl
+			},
+		),
 	}
 
 	ocache, err := otter.New(opts)
@@ -50,6 +68,7 @@ func NewMemoryCache[T any](
 
 	return &MemoryCache[T]{
 		cache: ocache,
+		ttl:   conf.GetTTL(),
 	}, nil
 }
 
@@ -62,24 +81,38 @@ func (*MemoryCache[T]) Type() gocache.CacheType {
 
 // Get the cache value by key.
 func (mc *MemoryCache[T]) Get(_ context.Context, key string) (T, error) {
-	value, ok := mc.cache.GetIfPresent(key)
+	result, ok := mc.cache.GetIfPresent(key)
 	if ok {
-		return value, nil
+		return result.value, nil
 	}
 
-	return value, gocache.ErrCacheMiss
+	return result.value, gocache.ErrCacheMiss
 }
 
 // Set adds or replaces the cache value by key and restarts its time-to-live.
 // It returns true if the key was newly added.
-func (mc *MemoryCache[T]) Set(_ context.Context, key string, value T) (bool, error) {
-	_, inserted := mc.cache.Set(key, value)
+func (mc *MemoryCache[T]) Set(
+	_ context.Context,
+	key string,
+	value T,
+	opts ...gocache.SetOption,
+) (bool, error) {
+	options := gocache.NewSetOptions(mc.ttl, opts...)
+	_, inserted := mc.cache.Set(key, item[T]{value: value, ttl: options.TTL})
 
 	return inserted, nil
 }
 
-// Delete the cache value by key.
-func (mc *MemoryCache[T]) Delete(_ context.Context, key string) (bool, error) {
+// Delete the cache value by key, or all keys with the prefix if [gocache.WithPrefix] is set.
+func (mc *MemoryCache[T]) Delete(
+	ctx context.Context,
+	key string,
+	opts ...gocache.DeleteOption,
+) (bool, error) {
+	if gocache.NewDeleteOptions(opts...).Prefix {
+		return mc.deletePrefix(ctx, key)
+	}
+
 	_, present := mc.cache.Invalidate(key)
 
 	return present, nil
@@ -96,6 +129,26 @@ func (mc *MemoryCache[T]) Clear(_ context.Context) error {
 func (mc *MemoryCache[T]) Close(_ context.Context) {
 	mc.cache.StopAllGoroutines()
 	mc.cache.InvalidateAll()
+}
+
+func (mc *MemoryCache[T]) deletePrefix(ctx context.Context, prefix string) (bool, error) {
+	found := false
+
+	for key := range mc.cache.Keys() {
+		err := ctx.Err()
+		if err != nil {
+			return found, err
+		}
+
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+
+		_, present := mc.cache.Invalidate(key)
+		found = found || present
+	}
+
+	return found, nil
 }
 
 // TODO: can remove this after merged this PR https://github.com/maypok86/otter/pull/159

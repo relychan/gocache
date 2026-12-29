@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -26,7 +27,7 @@ type RedisCache[T any] struct {
 	codec  remotecache.Codec[T]
 	keys   remotecache.Keyspace
 	ttl    time.Duration
-	// timeout of each Get, Set and Delete call.
+	// timeout of each Get and Set call, and each Delete call of a single key.
 	timeout time.Duration
 }
 
@@ -117,7 +118,12 @@ func (rc *RedisCache[T]) Get(ctx context.Context, key string) (T, error) {
 
 // Set adds or replaces the cache value by key and restarts its time-to-live.
 // It returns true if the key was newly added.
-func (rc *RedisCache[T]) Set(ctx context.Context, key string, value T) (bool, error) {
+func (rc *RedisCache[T]) Set(
+	ctx context.Context,
+	key string,
+	value T,
+	opts ...gocache.SetOption,
+) (bool, error) {
 	data, err := rc.codec.Encode(value)
 	if err != nil {
 		return false, fmt.Errorf("%w: failed to encode: %w", gocache.ErrInvalidValue, err)
@@ -128,7 +134,7 @@ func (rc *RedisCache[T]) Set(ctx context.Context, key string, value T) (bool, er
 
 	// The GET option returns the previous value, or nil if the key did not exist.
 	err = rc.client.SetArgs(ctx, rc.keys.Key(key), data, redis.SetArgs{
-		TTL: rc.ttl,
+		TTL: gocache.NewSetOptions(rc.ttl, opts...).TTL,
 		Get: true,
 	}).Err()
 	if errors.Is(err, redis.Nil) {
@@ -138,8 +144,17 @@ func (rc *RedisCache[T]) Set(ctx context.Context, key string, value T) (bool, er
 	return false, rc.handleError(ctx, err)
 }
 
-// Delete the cache value by key.
-func (rc *RedisCache[T]) Delete(ctx context.Context, key string) (bool, error) {
+// Delete the cache value by key, or all keys with the prefix if [gocache.WithPrefix] is set.
+// Deleting a prefix is limited by the context only.
+func (rc *RedisCache[T]) Delete(
+	ctx context.Context,
+	key string,
+	opts ...gocache.DeleteOption,
+) (bool, error) {
+	if gocache.NewDeleteOptions(opts...).Prefix {
+		return rc.deletePattern(ctx, rc.keys.PrefixPattern(key))
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, rc.timeout)
 	defer cancel()
 
@@ -158,16 +173,9 @@ func (rc *RedisCache[T]) HealthCheck(ctx context.Context) error {
 
 // Clear removes all keys with the configured prefix. Values that are written while it is running may remain.
 func (rc *RedisCache[T]) Clear(ctx context.Context) error {
-	cluster, ok := rc.client.(*redis.ClusterClient)
-	if !ok {
-		return rc.clearNode(ctx, rc.client)
-	}
+	_, err := rc.deletePattern(ctx, rc.keys.Pattern())
 
-	err := cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
-		return rc.clearNode(ctx, node)
-	})
-
-	return rc.handleError(ctx, err)
+	return err
 }
 
 // Close closes connections to the server. Values remain in the server. It is safe to call more than once.
@@ -195,11 +203,35 @@ func (rc *RedisCache[T]) handleError(ctx context.Context, err error) error {
 	return err
 }
 
-func (rc *RedisCache[T]) clearNode(ctx context.Context, node redis.Cmdable) error {
+// deletePattern removes all keys that match the pattern on every node. It returns true if any key was present.
+func (rc *RedisCache[T]) deletePattern(ctx context.Context, pattern string) (bool, error) {
+	// Nodes of the cluster are scanned concurrently.
+	var deleted atomic.Int64
+
+	cluster, ok := rc.client.(*redis.ClusterClient)
+	if !ok {
+		err := rc.deleteNodePattern(ctx, rc.client, pattern, &deleted)
+
+		return deleted.Load() > 0, err
+	}
+
+	err := cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
+		return rc.deleteNodePattern(ctx, node, pattern, &deleted)
+	})
+
+	return deleted.Load() > 0, rc.handleError(ctx, err)
+}
+
+func (rc *RedisCache[T]) deleteNodePattern(
+	ctx context.Context,
+	node redis.Cmdable,
+	pattern string,
+	deleted *atomic.Int64,
+) error {
 	var cursor uint64
 
 	for {
-		keys, next, err := node.Scan(ctx, cursor, rc.keys.Pattern(), scanCount).Result()
+		keys, next, err := node.Scan(ctx, cursor, pattern, scanCount).Result()
 		if err != nil {
 			return err
 		}
@@ -207,7 +239,7 @@ func (rc *RedisCache[T]) clearNode(ctx context.Context, node redis.Cmdable) erro
 		if len(keys) > 0 {
 			// Keys may belong to different slots, so they can not be deleted in one command.
 			// The pipeline uses the root client to follow redirections if slots are migrating.
-			_, err = rc.client.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+			commands, err := rc.client.Pipelined(ctx, func(pipe redis.Pipeliner) error {
 				for _, key := range keys {
 					pipe.Unlink(ctx, key)
 				}
@@ -216,6 +248,12 @@ func (rc *RedisCache[T]) clearNode(ctx context.Context, node redis.Cmdable) erro
 			})
 			if err != nil {
 				return err
+			}
+
+			for _, command := range commands {
+				if count, ok := command.(*redis.IntCmd); ok {
+					deleted.Add(count.Val())
+				}
 			}
 		}
 

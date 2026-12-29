@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/relychan/gocache"
 	"go.opentelemetry.io/otel/attribute"
@@ -23,16 +24,25 @@ type stubCache struct {
 	ok     bool
 	err    error
 	closed int
+
+	setOptions    gocache.SetOptions
+	deleteOptions gocache.DeleteOptions
 }
 
 func (*stubCache) Type() gocache.CacheType                       { return "stub" }
 func (s *stubCache) Get(context.Context, string) (string, error) { return s.value, s.err }
-func (s *stubCache) Set(context.Context, string, string) (bool, error) {
+func (s *stubCache) Set(_ context.Context, _, _ string, opts ...gocache.SetOption) (bool, error) {
+	s.setOptions = gocache.NewSetOptions(0, opts...)
+
 	return s.ok, s.err
 }
-func (s *stubCache) Delete(context.Context, string) (bool, error) { return s.ok, s.err }
-func (s *stubCache) Clear(context.Context) error                  { return s.err }
-func (s *stubCache) Close(context.Context)                        { s.closed++ }
+func (s *stubCache) Delete(_ context.Context, _ string, opts ...gocache.DeleteOption) (bool, error) {
+	s.deleteOptions = gocache.NewDeleteOptions(opts...)
+
+	return s.ok, s.err
+}
+func (s *stubCache) Clear(context.Context) error { return s.err }
+func (s *stubCache) Close(context.Context)       { s.closed++ }
 
 type fixture struct {
 	cache  gocache.Cache[string]
@@ -233,5 +243,17 @@ func TestTelemetryCache_HealthCheck(t *testing.T) {
 		if !errors.Is(err, want) {
 			t.Errorf("HealthCheck(): got %v, want %v", err, want)
 		}
+	}
+}
+
+func TestTelemetryCache_ForwardsOptions(t *testing.T) {
+	store := &stubCache{}
+	f := newFixture(t, store, "")
+
+	_, _ = f.cache.Set(t.Context(), "a", "1", gocache.WithTTL(time.Minute))
+	_, _ = f.cache.Delete(t.Context(), "a", gocache.WithPrefix())
+
+	if store.setOptions.TTL != time.Minute || !store.deleteOptions.Prefix {
+		t.Errorf("options: got %+v and %+v", store.setOptions, store.deleteOptions)
 	}
 }
