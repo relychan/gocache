@@ -48,6 +48,8 @@ type ServerConfig struct {
 	Username *goenvconf.EnvString `json:"username,omitempty" yaml:"username,omitempty"`
 	// Password to authenticate with the server.
 	Password *goenvconf.EnvString `json:"password,omitempty" yaml:"password,omitempty"`
+	// Authenticate with short-lived tokens of a cloud provider instead of a password.
+	Auth *CacheAuthConfig `json:"auth,omitempty" yaml:"auth,omitempty"`
 	// Index of the database to be selected after connecting.
 	DB int `json:"db,omitempty" jsonschema:"minimum=0,default=0" yaml:"db,omitempty"`
 	// Name of the client connection that is displayed on the server.
@@ -105,7 +107,7 @@ func (sc ServerConfig) Validate() error {
 		}
 	}
 
-	return nil
+	return sc.validateAuth()
 }
 
 // GetTTL returns the time-to-live, rounded up to a millisecond which is the smallest unit that servers support.

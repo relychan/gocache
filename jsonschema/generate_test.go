@@ -82,8 +82,9 @@ func validate(t *testing.T, schema *jsonschema.Schema, data []byte) error {
 
 func TestSchema_Examples(t *testing.T) {
 	for name, config := range map[string]interface{ Validate() error }{
-		"cache.yaml":   new(cacheconfig.CacheConfig),
-		"manager.yaml": new(cacheconfig.CacheManagerConfig),
+		"cache.yaml":      new(cacheconfig.CacheConfig),
+		"manager.yaml":    new(cacheconfig.CacheManagerConfig),
+		"cloud-auth.yaml": new(cacheconfig.CacheManagerConfig),
 	} {
 		data, err := os.ReadFile("../testdata/" + name)
 		if err != nil {
@@ -122,8 +123,12 @@ func TestSchema_CacheConfig(t *testing.T) {
 
 	for input, valid := range map[string]bool{
 		`{"type":"memory"}`: true,
-		`{"type":"redis","addresses":{"env":"A"},"keyPrefix":"a","tls":{}}`: true,
-		`{"type":"valkey","addresses":{"value":["a:1"]},"keyPrefix":"a"}`:   true,
+		`{"type":"redis","addresses":{"env":"A"},"keyPrefix":"a","tls":{}}`:                                            true,
+		`{"type":"valkey","addresses":{"value":["a:1"]},"keyPrefix":"a"}`:                                              true,
+		`{"type":"redis","addresses":{"env":"A"},"keyPrefix":"a","auth":{"gcp":{}}}`:                                   true,
+		`{"type":"redis","addresses":{"env":"A"},"keyPrefix":"a","auth":{}}`:                                           false,
+		`{"type":"redis","addresses":{"env":"A"},"keyPrefix":"a","tls":{},"auth":{"gcp":{},"azure":{}}}`:               false,
+		`{"type":"redis","addresses":{"env":"A"},"keyPrefix":"a","username":{"value":"u"},"tls":{},"auth":{"aws":{}}}`: false,
 		`{}`:                               false,
 		`{"type":"unknown"}`:               false,
 		`{"type":"redis","keyPrefix":"a"}`: false,

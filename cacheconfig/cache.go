@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/relychan/gocache"
+	"github.com/relychan/gocache/cloudauth"
 	"github.com/relychan/gocache/memorycache"
 	"github.com/relychan/gocache/rediscache"
 	"github.com/relychan/gocache/remotecache"
@@ -42,13 +43,43 @@ func newStore[T any](
 		redisConf := *conf
 		redisConf.LazyConnect = conf.LazyConnect || lazyConnect
 
+		options, err := withCloudAuth(ctx, conf.ServerConfig, options)
+		if err != nil {
+			return nil, err
+		}
+
 		return rediscache.NewRedisCache(ctx, redisConf, options)
 	case *valkeycache.ValkeyCacheConfig:
 		valkeyConf := *conf
 		valkeyConf.LazyConnect = conf.LazyConnect || lazyConnect
 
+		options, err := withCloudAuth(ctx, conf.ServerConfig, options)
+		if err != nil {
+			return nil, err
+		}
+
 		return valkeycache.NewValkeyCache(ctx, valkeyConf, options)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedCacheType, config.Type())
 	}
+}
+
+// withCloudAuth sets the credentials provider of the auth config, if there is any.
+func withCloudAuth[T any](
+	ctx context.Context,
+	conf remotecache.ServerConfig,
+	options Options[T],
+) (Options[T], error) {
+	if conf.Auth == nil {
+		return options, nil
+	}
+
+	provider, err := cloudauth.NewCredentialsProvider(ctx, conf, options.GetEnv)
+	if err != nil {
+		return options, err
+	}
+
+	options.CredentialsProvider = provider
+
+	return options, nil
 }
