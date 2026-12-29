@@ -12,10 +12,13 @@ cd /tmp
 
 "$NAME-server" --port "$PORT" --requirepass secret --save "" --daemonize yes
 
-# Valkey supports numbered databases in the cluster mode, but only one is enabled by default.
-CLUSTER_ARGS=""
 if [ "$NAME" = valkey ]; then
+  # Valkey supports numbered databases in the cluster mode, but only one is enabled by default.
   CLUSTER_ARGS="--cluster-databases 16"
+else
+  # Redis 8.12 refuses to start if the cluster bus does not use TLS, unless this is disabled.
+  # It is safe here because bus ports are not published. Older versions do not support this option.
+  CLUSTER_ARGS="--cluster-bus-port-protected-mode no"
 fi
 
 for i in 1 2 3; do
